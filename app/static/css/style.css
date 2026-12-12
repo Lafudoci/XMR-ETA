@@ -214,6 +214,30 @@ a:hover { text-decoration: underline; }
   gap: 8px;
 }
 
+.hero-kicker-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.scaling-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.45;
+  cursor: help;
+}
+
+.scaling-badge[hidden] {
+  display: none;
+}
+
 .hero-big {
   font-size: 28px;
   font-weight: 800;

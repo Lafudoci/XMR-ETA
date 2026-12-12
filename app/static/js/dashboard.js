@@ -237,7 +237,19 @@
 
     // Hero Col 3: Visual Block Load Progress Bar (0-120% scale)
     const loadPct = data.blocks.usage_pct;
+    const medianKb = Number(data.blocks.weight_median_kb || 0);
+    const isExpanded = medianKb > 293.5; // > 300,000 B baseline (292.97 kB)
+    const isScaling = loadPct >= 100 || isExpanded;
     document.getElementById("hero-load-pct").textContent = `${loadPct.toFixed(1)}%`;
+    const scalingEl = document.getElementById("hero-scaling-badge");
+    if (scalingEl) {
+      scalingEl.hidden = !isScaling;
+      if (isScaling) {
+        scalingEl.title = isExpanded
+          ? window.t(state.lang, "blockScalingTipExpanded", { kb: medianKb.toFixed(0) })
+          : window.t(state.lang, "blockScalingTipActive");
+      }
+    }
     const fillEl = document.getElementById("hero-load-fill");
     fillEl.style.width = `${Math.min(100, Math.max(3, (loadPct / 120) * 100)).toFixed(1)}%`;
     fillEl.className = "load-bar-fill" + (loadPct >= 100 ? " congested" : loadPct >= 80 ? " busy" : "");

@@ -588,34 +588,50 @@ def compute_snapshot(
 
     tiers: dict[str, TierEta] = {t.tier: t for t in raw_tiers}
 
-    # Determine human-friendly congestion status with passive-buildup filtering & hysteresis
+    # Determine human-friendly traffic status with passive-buildup filtering & hysteresis
     slow_blocks = tiers["slow"].est_blocks
     normal_blocks = tiers["normal"].est_blocks
     fast_blocks = tiers["fast"].est_blocks
+    normal_spill = tiers["normal"].spill_prob
 
     since_last_block_s = max(0, ts - headers[-1].timestamp) if headers else 0
     passive_window_s = min(MAX_PASSIVE_BUILDUP_WINDOW_S, max(target_s, float(since_last_block_s)))
     passive_bytes = min(1.4 * eff_m100_bytes, arrival_rate_bps * passive_window_s)
     excess_mempool_bytes = max(0.0, float(mempool_weight_bytes) - passive_bytes)
 
+    priority_mempool_bytes = bucket_bytes["normal"] + bucket_bytes["fast"] + bucket_bytes["fastest"]
+    priority_share = tier_shares[1] + tier_shares[2] + tier_shares[3]
+    passive_priority_bytes = min(1.4 * eff_m100_bytes, arrival_rate_bps * priority_share * passive_window_s)
+    excess_priority_bytes = max(0.0, float(priority_mempool_bytes) - passive_priority_bytes)
+
     prev_status = context.prev_status_level if context is not None else None
-    if normal_blocks >= 3 or block_usage_pct >= 105.0 or excess_mempool_bytes >= 1.8 * eff_m100_bytes:
+    if normal_blocks >= 3 or block_usage_pct >= 105.0 or excess_priority_bytes >= 1.8 * eff_m100_bytes:
         status_level = "congested"
     elif prev_status == "congested" and (
-        normal_blocks >= 2 or block_usage_pct >= 95.0 or excess_mempool_bytes >= 1.3 * eff_m100_bytes
+        normal_blocks >= 2 or block_usage_pct >= 95.0 or excess_priority_bytes >= 1.3 * eff_m100_bytes
     ):
         status_level = "congested"
-    elif normal_blocks >= 2 or block_usage_pct >= 80.0 or excess_mempool_bytes >= 0.8 * eff_m100_bytes:
+    elif (
+        normal_blocks >= 2
+        or block_usage_pct >= 80.0
+        or excess_priority_bytes >= 0.8 * eff_m100_bytes
+        or excess_mempool_bytes >= 3.0 * eff_m100_bytes
+    ):
         status_level = "busy"
     elif prev_status == "busy" and (
-        block_usage_pct >= 72.0 or excess_mempool_bytes >= 0.55 * eff_m100_bytes
+        block_usage_pct >= 72.0
+        or excess_priority_bytes >= 0.55 * eff_m100_bytes
+        or excess_mempool_bytes >= 2.2 * eff_m100_bytes
     ):
         status_level = "busy"
     else:
         status_level = "smooth"
 
     if status_level == "congested":
-        if fast_blocks <= 2:
+        if normal_blocks == 1 and normal_spill < 0.20:
+            recommended_tier = "normal"
+            recommendation_code = "busy_normal_1blk"
+        elif fast_blocks <= 2:
             recommended_tier = "fast"
             recommendation_code = "congested_fast"
         else:

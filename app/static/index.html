@@ -52,12 +52,12 @@
     }
   }
   </script>
-  <link rel="stylesheet" href="/static/css/style.css?v=2.0.1" />
+  <link rel="stylesheet" href="/static/css/style.css?v=2.0.2" />
   <script src="/static/js/boot.js?v=2.0.1"></script>
   <script src="/static/vendor/echarts.min.js?v=5.6.0" defer></script>
-  <script src="/static/js/i18n.js?v=2.0.1" defer></script>
+  <script src="/static/js/i18n.js?v=2.0.2" defer></script>
   <script src="/static/js/charts.js?v=2.0.1" defer></script>
-  <script src="/static/js/dashboard.js?v=2.0.1" defer></script>
+  <script src="/static/js/dashboard.js?v=2.0.2" defer></script>
 </head>
 <body>
   <div class="container">
@@ -107,7 +107,10 @@
 
       <div class="hero-col">
         <div class="hero-kicker">
-          <span data-i18n="heroLoadLabel">區塊負載</span>
+          <span class="hero-kicker-group">
+            <span data-i18n="heroLoadLabel">區塊負載</span>
+            <span id="hero-scaling-badge" class="scaling-badge" data-i18n="blockScalingBadge" hidden>區塊動態擴容中</span>
+          </span>
           <strong id="hero-load-pct">--</strong>
         </div>
         <div class="load-bar-track" title="100% = M100">

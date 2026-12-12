@@ -129,8 +129,10 @@ def test_spam_backlog_separates_slow_from_normal_and_fast() -> None:
     assert snap.tiers["fastest"].est_blocks == 1
     # Slow sits behind 900 kB of spam -> takes >= 4 blocks
     assert snap.tiers["slow"].est_blocks >= 4
-    assert snap.recommended_tier in ("normal", "fast")
-    assert snap.recommendation_code in ("slow_queued", "busy_normal_1blk", "busy_normal_or_fast", "congested_fast")
+    # Slow-only spam should never trigger congested or recommend Fast when Normal confirms in 1 block
+    assert snap.status_level in ("smooth", "busy")
+    assert snap.recommended_tier == "normal"
+    assert snap.recommendation_code in ("slow_queued", "busy_normal_1blk")
     assert snap.pool_buckets["slow"].tx_count == 600
     assert snap.pool_buckets["normal"].tx_count == 30
 
@@ -373,3 +375,62 @@ def test_stats_fallback_preserves_tx_count_and_realistic_fee_probe() -> None:
     assert abs(snap.median_tx_weight_kb - (1500.0 / 1024.0)) < 0.05
     # Normal tier (80 atomic/B * 1500 B = 120,000 atomic = 0.00000012 XMR), NOT inflated by 37.5 kB bucket size
     assert snap.tiers["normal"].typical_fee_xmr == 0.00000012
+
+
+def test_low_fee_large_txs_stay_smooth_and_recommend_normal() -> None:
+    """56 large low-fee sweeps (~711 kB) at 33% block load stay smooth with Normal recommended."""
+    fee_est = FeeEstimate(base_fee_per_byte=20, fees_per_byte=(20, 80, 320, 4_000), quantization_mask=10_000)
+    headers = _make_headers(100, weight=100_000, num_txes=30)
+    # 56 large 1x txs (~12.7 kB each = ~711 kB total)
+    pool = [
+        PoolTransaction(tx_hash=f"sweep{i}", weight=13_000, fee=13_000 * 20, receive_time=headers[-1].timestamp + 10)
+        for i in range(56)
+    ]
+    snap = compute_snapshot(
+        info=_make_info(tx_pool_size=len(pool)),
+        fee_est=fee_est,
+        headers=headers,
+        pool_txs=pool,
+        now_ts=headers[-1].timestamp + 60,
+    )
+    assert snap.tiers["slow"].est_blocks >= 3
+    assert snap.tiers["normal"].est_blocks == 1
+    assert snap.status_level == "smooth"
+    assert snap.recommended_tier == "normal"
+    assert snap.recommendation_code == "slow_queued"
+
+
+def test_peak_block_load_still_recommends_normal_when_normal_clears_next_block() -> None:
+    """Even when 60-block EWMA load >= 105% (peak), if Normal confirms in 1 block with low spill, recommend Normal."""
+    fee_est = FeeEstimate(base_fee_per_byte=20, fees_per_byte=(20, 80, 320, 4_000), quantization_mask=10_000)
+    # 100 blocks: first 60 at 280k, last 40 at 340k -> M100=300k, EWMA60 > 315k (>105%)
+    headers = _make_headers(60, weight=280_000, num_txes=80) + [
+        BlockHeader(
+            height=3_499_960 + i,
+            hash=f"{60 + i:064x}",
+            timestamp=1_750_000_000 + (60 + i) * 120,
+            block_weight=340_000,
+            block_size=340_000,
+            num_txes=100,
+            reward=TAIL_EMISSION_ATOMIC + 1_000_000_000,
+            long_term_weight=340_000,
+        )
+        for i in range(40)
+    ]
+    # Current mempool is light
+    pool = [
+        PoolTransaction(tx_hash=f"tx{i}", weight=1500, fee=1500 * 80, receive_time=headers[-1].timestamp + 10)
+        for i in range(10)
+    ]
+    snap = compute_snapshot(
+        info=_make_info(tx_pool_size=len(pool)),
+        fee_est=fee_est,
+        headers=headers,
+        pool_txs=pool,
+        now_ts=headers[-1].timestamp + 30,
+    )
+    assert snap.block_usage_pct >= 105.0
+    assert snap.status_level == "congested"
+    assert snap.tiers["normal"].est_blocks == 1
+    assert snap.recommended_tier == "normal"
+    assert snap.recommendation_code == "busy_normal_1blk"
