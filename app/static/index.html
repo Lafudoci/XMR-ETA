@@ -52,12 +52,12 @@
     }
   }
   </script>
-  <link rel="stylesheet" href="/static/css/style.css?v=2.0.2" />
+  <link rel="stylesheet" href="/static/css/style.css?v=2.0.7" />
   <script src="/static/js/boot.js?v=2.0.1"></script>
   <script src="/static/vendor/echarts.min.js?v=5.6.0" defer></script>
-  <script src="/static/js/i18n.js?v=2.0.2" defer></script>
-  <script src="/static/js/charts.js?v=2.0.1" defer></script>
-  <script src="/static/js/dashboard.js?v=2.0.2" defer></script>
+  <script src="/static/js/i18n.js?v=2.0.8" defer></script>
+  <script src="/static/js/charts.js?v=2.0.3" defer></script>
+  <script src="/static/js/dashboard.js?v=2.0.7" defer></script>
 </head>
 <body>
   <div class="container">
@@ -69,19 +69,56 @@
     <!-- Minimal Header with live on-chain status pill -->
     <header class="topbar">
       <div class="brand">
-        <img class="brand-logo" src="/static/img/logo.svg" alt="XMR-ETA" width="36" height="36" />
-        <h1 data-i18n="title">XMR-ETA</h1>
-        <div id="status-pill" class="status-pill smooth">
-          <span class="status-dot"></span>
-          <span id="status-text" data-i18n="statusUnknown">同步中</span>
+        <a class="brand-logo-link" href="https://eta.xmr-tw.org/" target="_top" aria-label="XMR-ETA">
+          <img class="brand-logo" src="/static/img/logo.svg" alt="XMR-ETA" width="38" height="38" />
+        </a>
+        <div class="brand-copy">
+          <div class="brand-title-row">
+            <a class="brand-title-link" href="https://eta.xmr-tw.org/" target="_top">
+              <h1 data-i18n="title">XMR-ETA</h1>
+            </a>
+            <div id="status-pill" class="status-pill smooth">
+              <span class="status-dot"></span>
+              <span id="status-text" data-i18n="statusUnknown">同步中</span>
+            </div>
+          </div>
+          <p class="brand-subtitle" data-i18n="subtitle">門羅幣（Monero）即時交易確認時間與手續費預估</p>
         </div>
       </div>
 
       <div class="controls">
-        <button id="currency-toggle" class="btn">NT$ TWD</button>
-        <button id="open-embed-btn" class="btn btn-primary" data-i18n="embedBtn">嵌入圖表</button>
-        <button id="theme-toggle" class="btn">淺色</button>
-        <button id="lang-toggle" class="btn">EN</button>
+        <button id="currency-toggle" type="button" class="btn ctrl-btn" aria-label="切換顯示幣別">
+          <svg class="ctrl-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9.5"></circle>
+            <path d="M14.8 9.2a2.6 2.6 0 0 0-2.5-1.7h-.6a2.3 2.3 0 0 0 0 4.6h.6a2.3 2.3 0 0 1 0 4.6h-.6a2.6 2.6 0 0 1-2.5-1.7"></path>
+            <path d="M12 6v12"></path>
+          </svg>
+          <span id="currency-label" class="ctrl-label">TWD</span>
+        </button>
+        <button id="lang-toggle" type="button" class="btn ctrl-btn" aria-label="切換語言">
+          <svg class="ctrl-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9.5"></circle>
+            <path d="M2.5 12h19"></path>
+            <path d="M12 2.5a14.5 14.5 0 0 1 0 19 14.5 14.5 0 0 1 0-19"></path>
+          </svg>
+          <span id="lang-label" class="ctrl-label">繁中</span>
+        </button>
+        <button id="theme-toggle" type="button" class="btn ctrl-btn ctrl-icon-only" aria-label="切換深淺主題">
+          <svg class="ctrl-icon icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4.2"></circle>
+            <path d="M12 2.5v2.2M12 19.3v2.2M4.93 4.93l1.56 1.56M17.51 17.51l1.56 1.56M2.5 12h2.2M19.3 12h2.2M4.93 19.07l1.56-1.56M17.51 6.49l1.56-1.56"></path>
+          </svg>
+          <svg class="ctrl-icon icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7Z"></path>
+          </svg>
+        </button>
+        <button id="open-embed-btn" type="button" class="btn btn-primary ctrl-btn">
+          <svg class="ctrl-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="16 18 22 12 16 6"></polyline>
+            <polyline points="8 6 2 12 8 18"></polyline>
+          </svg>
+          <span data-i18n="embedBtn">嵌入圖表</span>
+        </button>
       </div>
     </header>
 
@@ -95,8 +132,10 @@
 
       <div class="hero-col">
         <div class="hero-kicker">
-          <span data-i18n="heroRecLabel">建議手續費</span>
-          <i id="hero-rec-tip" class="info-tip" title="">i</i>
+          <span class="hero-kicker-group">
+            <span data-i18n="heroRecLabel">建議手續費</span>
+            <i id="hero-rec-tip" class="info-tip" title="">i</i>
+          </span>
         </div>
         <div class="hero-big">
           <span id="hero-rec-name">--</span>
@@ -111,11 +150,13 @@
             <span data-i18n="heroLoadLabel">區塊負載</span>
             <span id="hero-scaling-badge" class="scaling-badge" data-i18n="blockScalingBadge" hidden>區塊動態擴容中</span>
           </span>
-          <strong id="hero-load-pct">--</strong>
         </div>
-        <div class="load-bar-track" title="100% = M100">
-          <div id="hero-load-fill" class="load-bar-fill"></div>
-          <div class="load-bar-mark"></div>
+        <div class="hero-big hero-load-row">
+          <span id="hero-load-pct">--</span>
+          <div class="load-bar-track" title="100% = M100">
+            <div id="hero-load-fill" class="load-bar-fill"></div>
+            <div class="load-bar-mark"></div>
+          </div>
         </div>
         <div id="hero-load-sub" class="hero-sub">--</div>
       </div>
@@ -212,10 +253,10 @@
           </div>
           <div class="chart-actions">
             <div class="mini-toggle" role="group" aria-label="Wait time metric">
-              <button type="button" class="mini-toggle-btn active" data-wait-mode="p90" data-i18n="waitModeP90">保守 90%</button>
-              <button type="button" class="mini-toggle-btn" data-wait-mode="p50" data-i18n="waitModeP50">中位 50%</button>
+              <button type="button" class="mini-toggle-btn active" data-wait-mode="p90" data-i18n="waitModeP90" data-i18n-tip="waitModeP90Tip">保守估計</button>
+              <button type="button" class="mini-toggle-btn" data-wait-mode="p50" data-i18n="waitModeP50" data-i18n-tip="waitModeP50Tip">一般情況</button>
             </div>
-            <button class="embed-link-btn" data-embed-chart="wait-time">&lt;/&gt;</button>
+            <button type="button" class="embed-link-btn" data-embed-chart="wait-time" data-i18n-tip="embedChartTip" aria-label="嵌入此圖表"><svg class="embed-link-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg></button>
           </div>
         </div>
         <div id="chart-wait-time" class="chart-box"></div>
@@ -227,7 +268,7 @@
             <h3 class="chart-title" data-i18n="chartUsageTitle">區塊負載</h3>
             <i class="info-tip" data-i18n-tip="chartUsageTip">i</i>
           </div>
-          <button class="embed-link-btn" data-embed-chart="block-usage">&lt;/&gt;</button>
+          <button type="button" class="embed-link-btn" data-embed-chart="block-usage" data-i18n-tip="embedChartTip" aria-label="嵌入此圖表"><svg class="embed-link-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg></button>
         </div>
         <div id="chart-block-usage" class="chart-box"></div>
       </article>
@@ -238,7 +279,7 @@
             <h3 class="chart-title" data-i18n="chartMempoolTitle">交易池</h3>
             <i class="info-tip" data-i18n-tip="chartMempoolTip">i</i>
           </div>
-          <button class="embed-link-btn" data-embed-chart="mempool">&lt;/&gt;</button>
+          <button type="button" class="embed-link-btn" data-embed-chart="mempool" data-i18n-tip="embedChartTip" aria-label="嵌入此圖表"><svg class="embed-link-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg></button>
         </div>
         <div id="chart-mempool" class="chart-box"></div>
       </article>
@@ -249,7 +290,7 @@
             <h3 class="chart-title" data-i18n="chartTiersTitle">手續費分佈</h3>
             <i class="info-tip" data-i18n-tip="chartTiersTip">i</i>
           </div>
-          <button class="embed-link-btn" data-embed-chart="mempool-tiers">&lt;/&gt;</button>
+          <button type="button" class="embed-link-btn" data-embed-chart="mempool-tiers" data-i18n-tip="embedChartTip" aria-label="嵌入此圖表"><svg class="embed-link-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg></button>
         </div>
         <div id="chart-mempool-tiers" class="chart-box"></div>
       </article>
@@ -290,7 +331,7 @@
             <h3 class="chart-title" data-i18n="chartSizeTitle">區塊容量</h3>
             <i class="info-tip" data-i18n-tip="chartSizeTip">i</i>
           </div>
-          <button class="embed-link-btn" data-embed-chart="block-size">&lt;/&gt;</button>
+          <button type="button" class="embed-link-btn" data-embed-chart="block-size" data-i18n-tip="embedChartTip" aria-label="嵌入此圖表"><svg class="embed-link-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg></button>
         </div>
         <div id="chart-block-size" class="chart-box"></div>
       </article>
@@ -301,7 +342,7 @@
             <h3 class="chart-title" data-i18n="chartTphTitle">交易量與出塊</h3>
             <i class="info-tip" data-i18n-tip="chartTphTip">i</i>
           </div>
-          <button class="embed-link-btn" data-embed-chart="tph">&lt;/&gt;</button>
+          <button type="button" class="embed-link-btn" data-embed-chart="tph" data-i18n-tip="embedChartTip" aria-label="嵌入此圖表"><svg class="embed-link-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg></button>
         </div>
         <div id="chart-tph" class="chart-box"></div>
       </article>
@@ -325,29 +366,40 @@
 
     <footer class="footer">
       <span id="footer-meta">XMR-ETA · <a href="https://xmr-tw.org/xmr-eta/" target="_blank" rel="noopener noreferrer">xmr-tw.org</a></span>
-      <span class="footer-links"><a href="/api/v1/status" target="_blank" rel="noopener noreferrer">API</a> · <a href="/api/v1/badge/eta.svg" target="_blank" rel="noopener noreferrer">SVG</a></span>
+      <span class="footer-links">
+        <a href="/api/v1/status" target="_blank" rel="noopener noreferrer" data-i18n="footerApi">JSON API</a>
+        <a href="/api/v1/badge/eta.svg" target="_blank" rel="noopener noreferrer" data-i18n="footerBadge">SVG 狀態徽章</a>
+      </span>
     </footer>
   </div>
 
   <!-- Embed Code Generator Modal -->
-  <div id="embed-modal" class="modal-backdrop" role="dialog" aria-modal="true">
+  <div id="embed-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="embed-modal-title">
     <div class="modal">
-      <h3 data-i18n="modalTitle">嵌入圖表 (iframe)</h3>
+      <div class="modal-head">
+        <h3 id="embed-modal-title" data-i18n="modalTitle">嵌入即時圖表 (iframe)</h3>
+        <button id="close-embed-x" type="button" class="modal-close-x" aria-label="關閉">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
       <div class="modal-row">
         <label>
-          <span data-i18n="modalChart">圖表</span>
+          <span data-i18n="modalChart">選擇圖表</span>
           <select id="embed-chart-select">
-            <option value="summary">summary</option>
-            <option value="wait-time">wait-time</option>
-            <option value="block-usage">block-usage</option>
-            <option value="mempool">mempool</option>
-            <option value="mempool-tiers">mempool-tiers</option>
-            <option value="block-size">block-size</option>
-            <option value="tph">tph</option>
+            <option value="summary" data-i18n="embedOptSummary">即時總覽 (Summary)</option>
+            <option value="wait-time" data-i18n="chartWaitTitle">預估等待時間</option>
+            <option value="block-usage" data-i18n="chartUsageTitle">動態區塊負載</option>
+            <option value="mempool" data-i18n="chartMempoolTitle">待確認交易池</option>
+            <option value="mempool-tiers" data-i18n="chartTiersTitle">手續費等級分佈</option>
+            <option value="block-size" data-i18n="chartSizeTitle">動態區塊容量</option>
+            <option value="tph" data-i18n="chartTphTitle">交易量與出塊時間</option>
           </select>
         </label>
         <label>
-          <span data-i18n="modalRange">區間</span>
+          <span data-i18n="modalRange">時間區間</span>
           <select id="embed-range-select">
             <option value="6h">6H</option>
             <option value="24h">24H</option>
@@ -359,17 +411,28 @@
           </select>
         </label>
         <label>
-          <span data-i18n="modalTheme">主題</span>
+          <span data-i18n="modalTheme">外觀主題</span>
           <select id="embed-theme-select">
-            <option value="dark">Dark</option>
-            <option value="light">Light</option>
+            <option value="dark" data-i18n="themeDark">深色</option>
+            <option value="light" data-i18n="themeLight">淺色</option>
           </select>
         </label>
       </div>
+
+      <div class="embed-preview-section">
+        <div class="embed-preview-bar">
+          <span data-i18n="modalPreview">即時預覽</span>
+          <span id="embed-preview-dim" class="embed-preview-dim">100% × 320px</span>
+        </div>
+        <div id="embed-preview-stage" class="embed-preview-stage" data-preview-theme="light">
+          <iframe id="embed-preview-frame" class="embed-preview-frame" title="XMR-ETA Embed Preview" src="about:blank"></iframe>
+        </div>
+      </div>
+
       <pre id="embed-code"></pre>
-      <div style="display:flex;justify-content:flex-end;gap:8px;">
-        <button id="copy-embed-btn" class="btn btn-primary" data-i18n="modalCopy">複製</button>
-        <button id="close-embed-btn" class="btn" data-i18n="modalClose">關閉</button>
+      <div class="modal-actions">
+        <button id="copy-embed-btn" type="button" class="btn btn-primary" data-i18n="modalCopy">複製程式碼</button>
+        <button id="close-embed-btn" type="button" class="btn" data-i18n="modalClose">關閉</button>
       </div>
     </div>
   </div>

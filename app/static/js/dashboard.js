@@ -147,7 +147,11 @@
     document.documentElement.setAttribute("data-theme", state.theme);
     const btn = document.getElementById("theme-toggle");
     if (btn) {
-      btn.textContent = state.theme === "dark" ? window.t(state.lang, "themeLight") : window.t(state.lang, "themeDark");
+      const tip = state.theme === "dark"
+        ? window.t(state.lang, "themeToggleToLight")
+        : window.t(state.lang, "themeToggleToDark");
+      btn.title = tip;
+      btn.setAttribute("aria-label", tip);
     }
     if (isEmbedded) {
       requestAnimationFrame(() => reportEmbeddedHeight(true));
@@ -164,12 +168,27 @@
       el.textContent = window.t(state.lang, el.getAttribute("data-i18n"));
     });
     document.querySelectorAll("[data-i18n-tip]").forEach((el) => {
-      el.title = window.t(state.lang, el.getAttribute("data-i18n-tip"));
+      const tip = window.t(state.lang, el.getAttribute("data-i18n-tip"));
+      el.title = tip;
+      if (el.tagName === "BUTTON") el.setAttribute("aria-label", tip);
     });
     const langBtn = document.getElementById("lang-toggle");
-    if (langBtn) langBtn.textContent = state.lang === "zh-TW" ? "EN" : "繁中";
+    const langLabel = document.getElementById("lang-label");
+    if (langLabel) langLabel.textContent = state.lang === "zh-TW" ? "繁中" : "EN";
+    if (langBtn) {
+      const langTip = window.t(state.lang, "langToggleTip");
+      langBtn.title = langTip;
+      langBtn.setAttribute("aria-label", langTip);
+    }
     const curBtn = document.getElementById("currency-toggle");
-    if (curBtn) curBtn.textContent = state.currency === "TWD" ? "NT$ TWD" : "$ USD";
+    const curLabel = document.getElementById("currency-label");
+    if (curLabel) curLabel.textContent = state.currency;
+    if (curBtn) {
+      const nextCur = state.currency === "TWD" ? "USD" : "TWD";
+      const curTip = window.t(state.lang, "currencyToggleTip", { cur: state.currency, next: nextCur });
+      curBtn.title = curTip;
+      curBtn.setAttribute("aria-label", curTip);
+    }
     applyTheme();
   }
 
@@ -347,7 +366,7 @@
       }
       if (updatedStr) {
         appendSep();
-        footerEl.appendChild(document.createTextNode(updatedStr));
+        footerEl.appendChild(document.createTextNode(window.t(state.lang, "footerUpdated", { time: updatedStr })));
       }
     }
   }
@@ -457,9 +476,29 @@
     const height = chart === "summary" ? 225 : 320;
     const curParam = chart === "summary" ? `&currency=${state.currency}` : "";
     const modeParam = chart === "wait-time" && state.waitMode === "p50" ? "&mode=p50" : "";
-    const url = `${base}/embed/${chart}?range=${range}&theme=${theme}&lang=${state.lang}${curParam}${modeParam}`;
+    const relUrl = `/embed/${chart}?range=${range}&theme=${theme}&lang=${state.lang}${curParam}${modeParam}`;
+    const url = `${base}${relUrl}`;
     const snippet = `<iframe\n  src="${url}"\n  width="100%"\n  height="${height}"\n  style="border:0;border-radius:12px;overflow:hidden;"\n  loading="lazy"\n  title="XMR-ETA ${chart}">\n</iframe>`;
     document.getElementById("embed-code").textContent = snippet;
+
+    const dimEl = document.getElementById("embed-preview-dim");
+    if (dimEl) dimEl.textContent = `100% × ${height}px`;
+    const stageEl = document.getElementById("embed-preview-stage");
+    if (stageEl) stageEl.setAttribute("data-preview-theme", theme);
+    const frameEl = document.getElementById("embed-preview-frame");
+    if (frameEl) {
+      frameEl.style.height = `${height}px`;
+      if (frameEl.getAttribute("src") !== relUrl) {
+        frameEl.setAttribute("src", relUrl);
+      }
+    }
+  }
+
+  function closeEmbedModal() {
+    const modal = document.getElementById("embed-modal");
+    if (modal) modal.classList.remove("open");
+    const frameEl = document.getElementById("embed-preview-frame");
+    if (frameEl) frameEl.setAttribute("src", "about:blank");
   }
 
   function openEmbedModal(preselectChart) {
@@ -550,12 +589,18 @@
       } catch (_) {}
     });
 
-    document.getElementById("close-embed-btn").addEventListener("click", () => {
-      document.getElementById("embed-modal").classList.remove("open");
-    });
+    document.getElementById("close-embed-btn").addEventListener("click", closeEmbedModal);
+    const closeXBtn = document.getElementById("close-embed-x");
+    if (closeXBtn) closeXBtn.addEventListener("click", closeEmbedModal);
 
     document.getElementById("embed-modal").addEventListener("click", (ev) => {
-      if (ev.target.id === "embed-modal") ev.target.classList.remove("open");
+      if (ev.target.id === "embed-modal") closeEmbedModal();
+    });
+
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && document.getElementById("embed-modal").classList.contains("open")) {
+        closeEmbedModal();
+      }
     });
 
     window.addEventListener("resize", () => {
