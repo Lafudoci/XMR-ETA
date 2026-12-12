@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="zh-TW" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>XMR-ETA · 門羅幣即時交易確認時間與手續費預估 | Monero Confirmation Estimator</title>
+  <meta name="description" content="即時預估門羅幣（Monero / XMR）各手續費等級的交易確認時間，追蹤動態區塊負載率、區塊容量與交易池即時趨勢。Real-time Monero (XMR) transaction confirmation time, fee tiers, dynamic block load, and mempool charts." />
+  <meta name="keywords" content="XMR, Monero, 門羅幣, 交易確認時間, 手續費, 區塊負載, Mempool, XMR-ETA, Monero confirmation time, Monero fee estimator" />
+  <meta name="robots" content="index, follow" />
+  <link rel="canonical" href="https://eta.xmr-tw.org/" />
+  <link rel="alternate" hreflang="zh-Hant" href="https://eta.xmr-tw.org/?lang=zh-TW" />
+  <link rel="alternate" hreflang="en" href="https://eta.xmr-tw.org/?lang=en" />
+  <link rel="alternate" hreflang="x-default" href="https://eta.xmr-tw.org/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="XMR-ETA" />
+  <meta property="og:title" content="XMR-ETA · 門羅幣即時交易確認時間與手續費預估" />
+  <meta property="og:description" content="即時查看門羅幣（Monero / XMR）四級手續費預估確認時間、動態區塊負載率與交易池趨勢圖表。" />
+  <meta property="og:url" content="https://eta.xmr-tw.org/" />
+  <meta property="og:locale" content="zh_TW" />
+  <meta property="og:locale:alternate" content="en_US" />
+  <meta property="og:image" content="https://eta.xmr-tw.org/static/img/og-image.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="XMR-ETA 門羅幣即時交易確認時間與手續費預估" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="XMR-ETA · 門羅幣即時交易確認時間與手續費預估" />
+  <meta name="twitter:description" content="即時查看門羅幣（Monero / XMR）四級手續費預估確認時間、動態區塊負載率與交易池趨勢圖表。" />
+  <meta name="twitter:image" content="https://eta.xmr-tw.org/static/img/og-image.png" />
+  <link rel="icon" type="image/svg+xml" href="/static/img/logo.svg" />
+  <meta name="theme-color" content="#0d1117" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    "name": "XMR-ETA",
+    "alternateName": ["門羅幣交易確認時間預估", "Monero Confirmation Estimator"],
+    "url": "https://eta.xmr-tw.org/",
+    "description": "即時預估門羅幣（Monero / XMR）各手續費等級的交易確認時間，追蹤動態區塊負載率、區塊容量與交易池即時狀態。",
+    "applicationCategory": "FinanceApplication",
+    "operatingSystem": "All",
+    "inLanguage": ["zh-TW", "en"],
+    "isAccessibleForFree": true,
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    },
+    "publisher": {
+      "@type": "Organization",
+      "name": "Monero 台灣正體中文站",
+      "url": "https://xmr-tw.org/"
+    }
+  }
+  </script>
+  <link rel="stylesheet" href="/static/css/style.css?v=2.0.1" />
+  <script src="/static/js/boot.js?v=2.0.1"></script>
+  <script src="/static/vendor/echarts.min.js?v=5.6.0" defer></script>
+  <script src="/static/js/i18n.js?v=2.0.1" defer></script>
+  <script src="/static/js/charts.js?v=2.0.1" defer></script>
+  <script src="/static/js/dashboard.js?v=2.0.1" defer></script>
+</head>
+<body>
+  <div class="container">
+    <noscript>
+      <p style="padding:12px 16px;border:1px solid #253041;border-radius:10px;margin-bottom:16px;">
+        XMR-ETA 提供門羅幣（Monero / XMR）即時交易確認時間預估、四級手續費建議、動態區塊負載率與交易池趨勢圖表，請啟用 JavaScript 以檢視即時互動數據。
+      </p>
+    </noscript>
+    <!-- Minimal Header with live on-chain status pill -->
+    <header class="topbar">
+      <div class="brand">
+        <img class="brand-logo" src="/static/img/logo.svg" alt="XMR-ETA" width="36" height="36" />
+        <h1 data-i18n="title">XMR-ETA</h1>
+        <div id="status-pill" class="status-pill smooth">
+          <span class="status-dot"></span>
+          <span id="status-text" data-i18n="statusUnknown">同步中</span>
+        </div>
+      </div>
+
+      <div class="controls">
+        <button id="currency-toggle" class="btn">NT$ TWD</button>
+        <button id="open-embed-btn" class="btn btn-primary" data-i18n="embedBtn">嵌入圖表</button>
+        <button id="theme-toggle" class="btn">淺色</button>
+        <button id="lang-toggle" class="btn">EN</button>
+      </div>
+    </header>
+
+    <!-- 1. Sleek 3-Column Hero Strip (Zero Paragraphs!) -->
+    <section class="hero-strip">
+      <div class="hero-col">
+        <div class="hero-kicker" data-i18n="heroEtaLabel">預估確認時間</div>
+        <div id="hero-time-value" class="hero-big accent">--</div>
+        <div id="hero-time-sub" class="hero-sub">--</div>
+      </div>
+
+      <div class="hero-col">
+        <div class="hero-kicker">
+          <span data-i18n="heroRecLabel">建議手續費</span>
+          <i id="hero-rec-tip" class="info-tip" title="">i</i>
+        </div>
+        <div class="hero-big">
+          <span id="hero-rec-name">--</span>
+          <span id="hero-rec-fee" class="hero-fee-pill"></span>
+        </div>
+        <div id="hero-rec-short" class="hero-sub">--</div>
+      </div>
+
+      <div class="hero-col">
+        <div class="hero-kicker">
+          <span data-i18n="heroLoadLabel">區塊負載</span>
+          <strong id="hero-load-pct">--</strong>
+        </div>
+        <div class="load-bar-track" title="100% = M100">
+          <div id="hero-load-fill" class="load-bar-fill"></div>
+          <div class="load-bar-mark"></div>
+        </div>
+        <div id="hero-load-sub" class="hero-sub">--</div>
+      </div>
+    </section>
+
+    <!-- 2. Clean 4 Fee-Tier Cards (Time + Cost First, Details in Tooltip) -->
+    <section class="tier-grid">
+      <div id="tier-slow" class="tier-card">
+        <div class="tier-head">
+          <div class="tier-head-left">
+            <span class="tier-name" data-i18n="tierSlow">低速</span>
+            <span class="tier-rec-tag" data-i18n="recBadge">推薦</span>
+            <span class="tier-save-tag" data-i18n="saveBadge">最便宜</span>
+          </div>
+          <i class="info-tip tier-tip" title="">i</i>
+        </div>
+        <div class="tier-eta-main">--</div>
+        <div class="tier-eta-sub">--</div>
+        <div class="tier-fee">
+          <span class="tier-fee-fiat">--</span>
+          <span class="tier-fee-xmr">--</span>
+        </div>
+      </div>
+
+      <div id="tier-normal" class="tier-card featured">
+        <div class="tier-head">
+          <div class="tier-head-left">
+            <span class="tier-name" data-i18n="tierNormal">標準</span>
+            <span class="tier-rec-tag" data-i18n="recBadge">推薦</span>
+          </div>
+          <i class="info-tip tier-tip" title="">i</i>
+        </div>
+        <div class="tier-eta-main">--</div>
+        <div class="tier-eta-sub">--</div>
+        <div class="tier-fee">
+          <span class="tier-fee-fiat">--</span>
+          <span class="tier-fee-xmr">--</span>
+        </div>
+      </div>
+
+      <div id="tier-fast" class="tier-card">
+        <div class="tier-head">
+          <div class="tier-head-left">
+            <span class="tier-name" data-i18n="tierFast">快速</span>
+            <span class="tier-rec-tag" data-i18n="recBadge">推薦</span>
+          </div>
+          <i class="info-tip tier-tip" title="">i</i>
+        </div>
+        <div class="tier-eta-main">--</div>
+        <div class="tier-eta-sub">--</div>
+        <div class="tier-fee">
+          <span class="tier-fee-fiat">--</span>
+          <span class="tier-fee-xmr">--</span>
+        </div>
+      </div>
+
+      <div id="tier-fastest" class="tier-card">
+        <div class="tier-head">
+          <div class="tier-head-left">
+            <span class="tier-name" data-i18n="tierFastest">極速</span>
+            <span class="tier-rec-tag" data-i18n="recBadge">推薦</span>
+          </div>
+          <i class="info-tip tier-tip" title="">i</i>
+        </div>
+        <div class="tier-eta-main">--</div>
+        <div class="tier-eta-sub">--</div>
+        <div class="tier-fee">
+          <span class="tier-fee-fiat">--</span>
+          <span class="tier-fee-xmr">--</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Primary Trends -->
+    <div class="section-bar">
+      <h2 data-i18n="trendSection">即時趨勢</h2>
+      <div class="range-group" role="group" aria-label="Time range">
+        <button class="range-btn" data-range="6h">6H</button>
+        <button class="range-btn active" data-range="24h">24H</button>
+        <button class="range-btn" data-range="7d">7D</button>
+        <button class="range-btn" data-range="30d">30D</button>
+        <button class="range-btn" data-range="90d">90D</button>
+        <button class="range-btn" data-range="1y">1Y</button>
+        <button class="range-btn" data-range="all">ALL</button>
+      </div>
+    </div>
+
+    <section class="charts-grid">
+      <article class="chart-card">
+        <div class="chart-header">
+          <div class="chart-title-wrap">
+            <h3 class="chart-title" data-i18n="chartWaitTitle">等待時間</h3>
+            <i class="info-tip" data-i18n-tip="chartWaitTip">i</i>
+          </div>
+          <div class="chart-actions">
+            <div class="mini-toggle" role="group" aria-label="Wait time metric">
+              <button type="button" class="mini-toggle-btn active" data-wait-mode="p90" data-i18n="waitModeP90">保守 90%</button>
+              <button type="button" class="mini-toggle-btn" data-wait-mode="p50" data-i18n="waitModeP50">中位 50%</button>
+            </div>
+            <button class="embed-link-btn" data-embed-chart="wait-time">&lt;/&gt;</button>
+          </div>
+        </div>
+        <div id="chart-wait-time" class="chart-box"></div>
+      </article>
+
+      <article class="chart-card">
+        <div class="chart-header">
+          <div class="chart-title-wrap">
+            <h3 class="chart-title" data-i18n="chartUsageTitle">區塊負載</h3>
+            <i class="info-tip" data-i18n-tip="chartUsageTip">i</i>
+          </div>
+          <button class="embed-link-btn" data-embed-chart="block-usage">&lt;/&gt;</button>
+        </div>
+        <div id="chart-block-usage" class="chart-box"></div>
+      </article>
+
+      <article class="chart-card">
+        <div class="chart-header">
+          <div class="chart-title-wrap">
+            <h3 class="chart-title" data-i18n="chartMempoolTitle">交易池</h3>
+            <i class="info-tip" data-i18n-tip="chartMempoolTip">i</i>
+          </div>
+          <button class="embed-link-btn" data-embed-chart="mempool">&lt;/&gt;</button>
+        </div>
+        <div id="chart-mempool" class="chart-box"></div>
+      </article>
+
+      <article class="chart-card">
+        <div class="chart-header">
+          <div class="chart-title-wrap">
+            <h3 class="chart-title" data-i18n="chartTiersTitle">手續費分佈</h3>
+            <i class="info-tip" data-i18n-tip="chartTiersTip">i</i>
+          </div>
+          <button class="embed-link-btn" data-embed-chart="mempool-tiers">&lt;/&gt;</button>
+        </div>
+        <div id="chart-mempool-tiers" class="chart-box"></div>
+      </article>
+    </section>
+
+    <!-- 4. Advanced On-Chain Data -->
+    <div class="section-bar section-divider">
+      <h2 data-i18n="advancedSection">進階數據</h2>
+    </div>
+
+    <section class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label" data-i18n="kpiLoad">區塊負載</div>
+        <div id="kpi-load-val" class="kpi-value">--</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label" data-i18n="kpiMempool">交易池</div>
+        <div id="kpi-mempool-val" class="kpi-value">--</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label" data-i18n="kpiLongest">最久等待</div>
+        <div id="kpi-longest-val" class="kpi-value">--</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label" data-i18n="kpiInterval">平均出塊</div>
+        <div id="kpi-interval-val" class="kpi-value">--</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label" data-i18n="kpiTph">每小時交易</div>
+        <div id="kpi-tph-val" class="kpi-value">--</div>
+      </div>
+    </section>
+
+    <section class="charts-grid">
+      <article class="chart-card">
+        <div class="chart-header">
+          <div class="chart-title-wrap">
+            <h3 class="chart-title" data-i18n="chartSizeTitle">區塊容量</h3>
+            <i class="info-tip" data-i18n-tip="chartSizeTip">i</i>
+          </div>
+          <button class="embed-link-btn" data-embed-chart="block-size">&lt;/&gt;</button>
+        </div>
+        <div id="chart-block-size" class="chart-box"></div>
+      </article>
+
+      <article class="chart-card">
+        <div class="chart-header">
+          <div class="chart-title-wrap">
+            <h3 class="chart-title" data-i18n="chartTphTitle">交易量與出塊</h3>
+            <i class="info-tip" data-i18n-tip="chartTphTip">i</i>
+          </div>
+          <button class="embed-link-btn" data-embed-chart="tph">&lt;/&gt;</button>
+        </div>
+        <div id="chart-tph" class="chart-box"></div>
+      </article>
+    </section>
+
+    <details class="table-card">
+      <summary data-i18n="blocksSummaryToggle">最近 20 個區塊</summary>
+      <table>
+        <thead>
+          <tr>
+            <th data-i18n="colHeight">高度</th>
+            <th data-i18n="colTime">時間</th>
+            <th data-i18n="colWeight">權重 (kB)</th>
+            <th data-i18n="colTxs">交易數</th>
+            <th data-i18n="colReward">獎勵 (XMR)</th>
+          </tr>
+        </thead>
+        <tbody id="blocks-tbody"></tbody>
+      </table>
+    </details>
+
+    <footer class="footer">
+      <span id="footer-meta">XMR-ETA · <a href="https://xmr-tw.org/xmr-eta/" target="_blank" rel="noopener noreferrer">xmr-tw.org</a></span>
+      <span class="footer-links"><a href="/api/v1/status" target="_blank" rel="noopener noreferrer">API</a> · <a href="/api/v1/badge/eta.svg" target="_blank" rel="noopener noreferrer">SVG</a></span>
+    </footer>
+  </div>
+
+  <!-- Embed Code Generator Modal -->
+  <div id="embed-modal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal">
+      <h3 data-i18n="modalTitle">嵌入圖表 (iframe)</h3>
+      <div class="modal-row">
+        <label>
+          <span data-i18n="modalChart">圖表</span>
+          <select id="embed-chart-select">
+            <option value="summary">summary</option>
+            <option value="wait-time">wait-time</option>
+            <option value="block-usage">block-usage</option>
+            <option value="mempool">mempool</option>
+            <option value="mempool-tiers">mempool-tiers</option>
+            <option value="block-size">block-size</option>
+            <option value="tph">tph</option>
+          </select>
+        </label>
+        <label>
+          <span data-i18n="modalRange">區間</span>
+          <select id="embed-range-select">
+            <option value="6h">6H</option>
+            <option value="24h">24H</option>
+            <option value="7d">7D</option>
+            <option value="30d">30D</option>
+            <option value="90d">90D</option>
+            <option value="1y">1Y</option>
+            <option value="all">ALL</option>
+          </select>
+        </label>
+        <label>
+          <span data-i18n="modalTheme">主題</span>
+          <select id="embed-theme-select">
+            <option value="dark">Dark</option>
+            <option value="light">Light</option>
+          </select>
+        </label>
+      </div>
+      <pre id="embed-code"></pre>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button id="copy-embed-btn" class="btn btn-primary" data-i18n="modalCopy">複製</button>
+        <button id="close-embed-btn" class="btn" data-i18n="modalClose">關閉</button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

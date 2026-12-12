@@ -1,3 +1,15 @@
 /thingspeak_key.txt
-/__pycache__
-/venv
+/.deploy.env
+/.env
+/compose.override.yaml
+/compose.override.yml
+/__pycache__/
+*.py[cod]
+/.pytest_cache/
+/venv/
+/.venv/
+/data/
+*.db
+*.db-wal
+*.db-shm
+/app/static/vendor/echarts.min.js

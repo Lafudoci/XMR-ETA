@@ -1,3 +1,17 @@
+.git
+.gitignore
+.deploy.env
+.env
 thingspeak_key.txt
 __pycache__
+*.pyc
+.pytest_cache
 venv
+.venv
+data
+tests
+build.sh
+compose.yaml
+compose.override.yaml
+compose.override.yml
+README.md

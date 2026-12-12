@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="XMR-ETA">
+  <title>XMR-ETA</title>
+  <defs>
+    <linearGradient id="xmr-og" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ff8a1e"/>
+      <stop offset="100%" stop-color="#ff5500"/>
+    </linearGradient>
+    <linearGradient id="xmr-arc" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffb347"/>
+      <stop offset="55%" stop-color="#ff6600"/>
+      <stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+    <clipPath id="xmr-core-clip">
+      <circle cx="32" cy="32" r="20"/>
+    </clipPath>
+  </defs>
+  <!-- Subtle countdown track -->
+  <circle cx="32" cy="32" r="27" fill="none" stroke="#ff6600" stroke-opacity="0.22" stroke-width="3.2"/>
+  <!-- Active 285-degree ETA countdown arc -->
+  <path d="M 32 5 A 27 27 0 1 1 6.8 22.3" fill="none" stroke="url(#xmr-arc)" stroke-width="3.8" stroke-linecap="round"/>
+  <!-- Live confirmation pulse dot -->
+  <circle cx="6.8" cy="22.3" r="3.5" fill="#10b981"/>
+  <!-- Monero split core -->
+  <g clip-path="url(#xmr-core-clip)">
+    <circle cx="32" cy="32" r="20" fill="#273242"/>
+    <path d="M 10 10 H 54 V 38 H 42 V 22 L 32 32.5 L 22 22 V 38 H 10 Z" fill="url(#xmr-og)"/>
+    <path d="M 10 38 H 22 V 22 L 32 32.5 L 42 22 V 38 H 54" fill="none" stroke="#ffffff" stroke-width="3.8" stroke-linejoin="round" stroke-linecap="butt"/>
+  </g>
+</svg>

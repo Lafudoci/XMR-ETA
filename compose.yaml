@@ -1,0 +1,47 @@
+services:
+  xmr-eta:
+    container_name: xmr-eta
+    build: .
+    image: ${XMR_ETA_IMAGE:-xmr-eta:latest}
+    restart: unless-stopped
+    mem_limit: 512m
+    # 併發上限於應用層以 UVICORN_LIMIT_CONCURRENCY 控管，避免相容性問題
+    security_opt:
+      - no-new-privileges:true
+    # 預設僅綁定本機回環介面 127.0.0.1，建議透過反向代理或 Tunnel 對外提供 HTTPS 服務
+    network_mode: host
+    volumes:
+      # 持久化 SQLite 資料庫（容器啟動時 entrypoint 會自動檢查 /data 權限再降權為非 root 執行）
+      - ${XMR_ETA_DATA_DIR:-./data}:/data:rw
+    environment:
+      - TZ=${TZ:-Asia/Taipei}
+      - HOST=${HOST:-127.0.0.1}
+      - PORT=${PORT:-8000}
+      - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1}
+      - UVICORN_LIMIT_CONCURRENCY=${UVICORN_LIMIT_CONCURRENCY:-100}
+      - ENABLE_API_DOCS=${ENABLE_API_DOCS:-false}
+      # 直連本機 monerod RPC（優先使用輕量 get_txpool_backlog；完整與 restricted RPC 皆相容）
+      - MONEROD_RPC_URL=${MONEROD_RPC_URL:-http://127.0.0.1:18081}
+      - POLL_INTERVAL_S=${POLL_INTERVAL_S:-60}
+      - DB_PATH=/data/xmr_eta.db
+      - RETENTION_RAW_DAYS=7
+      - RETENTION_15M_DAYS=30
+      - RETENTION_1H_DAYS=0
+      # 供儀表板「嵌入碼產生器」顯示對外網域
+      - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-https://eta.xmr-tw.org}
+      - CORS_ORIGINS=${CORS_ORIGINS:-https://xmr-tw.org,https://eta.xmr-tw.org}
+      - "DASHBOARD_FRAME_ANCESTORS=${DASHBOARD_FRAME_ANCESTORS:-'self' https://xmr-tw.org}"
+      - "EMBED_FRAME_ANCESTORS=${EMBED_FRAME_ANCESTORS:-https: http:}"
+      - HISTORY_CACHE_TTL_S=30
+      - DEFAULT_LANG=zh-TW
+      - DEFAULT_THEME=dark
+      - DEFAULT_CURRENCY=TWD
+      # 選用：每 10 分鐘抓取 XMR→TWD/USD 參考匯率以顯示法幣預估手續費（設為 false 則完全不對外連線）
+      - PRICE_FEED_ENABLED=true
+      - PRICE_REFRESH_S=600
+      # 公共遠端節點健康監控（提供 /api/v1/nodes）
+      - NODE_HEALTH_ENABLED=true
+      - NODE_POLL_INTERVAL_S=60
+      - NODE_TIMEOUT_S=5
+      # 如需自訂監控節點清單，可設定 NODE_MONITORS_JSON（詳見 .env.example）
+      - LOG_LEVEL=INFO
