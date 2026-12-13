@@ -64,6 +64,12 @@ def test_insert_rollups_and_queries(tmp_path: Path) -> None:
         assert hist_7d["resolution"] == "15m"
         assert hist_7d["count"] >= 2
 
+        # SQL-level downsampling enforces <= max_points and preserves ascending ts & max height
+        hist_ds = store.query_history("24h", now_ts=base_ts + 2000, max_points=4)
+        assert 1 <= hist_ds["count"] <= 4
+        assert hist_ds["series"]["ts"] == sorted(hist_ds["series"]["ts"])
+        assert max(hist_ds["series"]["height"]) == 3_500_009
+
         # Prune everything older than 1 day using a future timestamp
         deleted = store.prune_old_data(
             retention_raw_days=1,

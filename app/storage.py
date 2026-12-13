@@ -70,6 +70,12 @@ METRIC_COLUMNS = (
     "tier_fastest_kb",
 )
 
+_HISTORY_COLS_SQL = ", ".join(["ts", *METRIC_COLUMNS])
+_HISTORY_AGG_SQL = ", ".join(
+    f"MAX({col})" if col == "height" else f"ROUND(AVG({col}), 2)"
+    for col in METRIC_COLUMNS
+)
+
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS samples_raw (
     ts INTEGER PRIMARY KEY,
@@ -503,42 +509,63 @@ class TimeSeriesStorage:
         now_ts: int | None = None,
         max_points: int = 1000,
     ) -> dict[str, Any]:
-        """Query time-series metrics in columnar format optimized for ECharts."""
+        """Query time-series metrics in columnar format optimized for ECharts.
+
+        Downsampling is executed inside SQLite via time-bucket GROUP BY so large
+        multi-year tables (e.g. 80k+ hourly rows) never materialize in Python memory.
+        """
         key = range_key.lower() if range_key.lower() in RANGE_PRESETS else "24h"
         window_s, table = RANGE_PRESETS[key]
         now = int(now_ts if now_ts is not None else time.time())
         start_ts = (now - window_s) if window_s is not None else 0
 
-        cols_sql = ", ".join(["ts", *METRIC_COLUMNS])
         with self._read_conn() as conn:
-            rows = conn.execute(
-                f"SELECT {cols_sql} FROM {table} WHERE ts >= ? ORDER BY ts ASC",
-                (start_ts,),
-            ).fetchall()
-
-            # If rollup table has fewer than 2 points (e.g. freshly started service), fall back to raw
-            if len(rows) < 2 and table != "samples_raw":
-                fallback_rows = conn.execute(
-                    f"SELECT {cols_sql} FROM samples_raw WHERE ts >= ? ORDER BY ts ASC",
+            orig_factory = conn.row_factory
+            conn.row_factory = None
+            try:
+                total, min_ts, max_ts = conn.execute(
+                    f"SELECT COUNT(*), MIN(ts), MAX(ts) FROM {table} WHERE ts >= ?",
                     (start_ts,),
-                ).fetchall()
-                if len(fallback_rows) > len(rows):
-                    rows = fallback_rows
-                    table = "samples_raw"
+                ).fetchone()
 
-        # Uniform bucket downsampling if result exceeds max_points (e.g. multi-year `all` query)
-        if len(rows) > max_points and max_points > 0:
-            rows = _downsample_rows(rows, max_points)
+                # If rollup table has fewer than 2 points (e.g. freshly started service), fall back to raw
+                if total < 2 and table != "samples_raw":
+                    fb_total, fb_min_ts, fb_max_ts = conn.execute(
+                        "SELECT COUNT(*), MIN(ts), MAX(ts) FROM samples_raw WHERE ts >= ?",
+                        (start_ts,),
+                    ).fetchone()
+                    if fb_total > total:
+                        table = "samples_raw"
+                        total, min_ts, max_ts = fb_total, fb_min_ts, fb_max_ts
 
-        series: dict[str, list[Any]] = {"ts": []}
-        for col in METRIC_COLUMNS:
-            series[col] = []
+                if total == 0 or min_ts is None or max_ts is None:
+                    rows: list[tuple[Any, ...]] = []
+                elif max_points > 0 and total > max_points:
+                    min_i = int(min_ts)
+                    max_i = int(max_ts)
+                    span = max(1, (max_i - min_i) + 1)
+                    bucket_s = max(1, (span + max_points - 1) // max_points)
+                    rows = conn.execute(
+                        f"""
+                        SELECT MIN(ts), {_HISTORY_AGG_SQL}
+                        FROM {table}
+                        WHERE ts >= ? AND ts <= ?
+                        GROUP BY (ts - ?) / ?
+                        ORDER BY (ts - ?) / ? ASC
+                        """,
+                        (start_ts, max_i, min_i, bucket_s, min_i, bucket_s),
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        f"SELECT {_HISTORY_COLS_SQL} FROM {table} WHERE ts >= ? ORDER BY ts ASC",
+                        (start_ts,),
+                    ).fetchall()
+            finally:
+                conn.row_factory = orig_factory
 
-        for row in rows:
-            series["ts"].append(int(row["ts"]))
-            for col in METRIC_COLUMNS:
-                val = row[col]
-                series[col].append(round(val, 2) if isinstance(val, float) else val)
+        series: dict[str, list[Any]] = {"ts": [int(r[0]) for r in rows]}
+        for idx, col in enumerate(METRIC_COLUMNS, start=1):
+            series[col] = [round(val, 2) if isinstance((val := r[idx]), float) else val for r in rows]
 
         return {
             "range": key,
@@ -821,22 +848,3 @@ def _parse_thingspeak_timestamp(text: str) -> int | None:
         return int(datetime.fromisoformat(cleaned).timestamp())
     except ValueError:
         return None
-
-
-def _downsample_rows(rows: list[sqlite3.Row], max_points: int) -> list[dict[str, Any]]:
-    step = len(rows) / max_points
-    out: list[dict[str, Any]] = []
-    idx = 0.0
-    while idx < len(rows):
-        start = int(idx)
-        end = max(start + 1, min(len(rows), int(idx + step)))
-        chunk = rows[start:end]
-        agg: dict[str, Any] = {"ts": int(chunk[0]["ts"])}
-        for col in METRIC_COLUMNS:
-            if col == "height":
-                agg[col] = max(int(r[col]) for r in chunk)
-            else:
-                agg[col] = sum(float(r[col]) for r in chunk) / len(chunk)
-        out.append(agg)
-        idx += step
-    return out

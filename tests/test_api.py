@@ -199,7 +199,7 @@ def test_security_headers_cors_docs_head_and_history_cache(tmp_path: Path, monke
         assert bad_range.status_code == 400
         assert "<bad>" not in bad_range.text
 
-        # 6. History in-memory cache collapses quantized max_points & avoids repeated DB scans
+        # 6. History in-memory cache snaps max_points to fixed tiers & avoids repeated DB scans
         calls = 0
         orig_query = client.app.state.storage.query_history  # type: ignore[attr-defined]
 
@@ -210,8 +210,9 @@ def test_security_headers_cors_docs_head_and_history_cache(tmp_path: Path, monke
 
         monkeypatch.setattr(client.app.state.storage, "query_history", counted_query)  # type: ignore[attr-defined]
         r1 = client.get("/api/v1/history?range=all&max_points=1000")
-        r2 = client.get("/api/v1/history?range=all&max_points=1025")  # quantizes to 1000 -> cache hit
-        assert r1.status_code == 200 and r2.status_code == 200
+        r2 = client.get("/api/v1/history?range=all&max_points=1025")  # snaps to 1000 -> cache hit
+        r3 = client.get("/api/v1/history?range=all&max_points=1999")  # snaps to 1000 -> cache hit
+        assert r1.status_code == 200 and r2.status_code == 200 and r3.status_code == 200
         assert calls == 1
 
         # 7. Missing static assets must NOT receive long-lived immutable Cache-Control
@@ -254,29 +255,151 @@ def test_public_base_url_sanitization_and_optional_docs(tmp_path: Path) -> None:
     db.close()
 
 
-def test_history_cache_single_flight_and_lock_reclamation() -> None:
+def test_history_cache_single_flight_concurrency_and_version_in_place() -> None:
     import asyncio
     import gc
-    from app.main import _HistoryCache
+    from app.main import HISTORY_MAX_POINTS_TIERS, _HistoryCache, _normalize_max_points
 
-    cache = _HistoryCache(ttl_s=30, max_entries=8)
+    # Verify max_points snaps strictly to the fixed tier set
+    snapped = {_normalize_max_points(v) for v in range(50, 3001, 25)}
+    assert snapped == set(HISTORY_MAX_POINTS_TIERS)
+    assert _normalize_max_points(50) == 500
+    assert _normalize_max_points(999) == 500
+    assert _normalize_max_points(1000) == 1000
+    assert _normalize_max_points(1999) == 1000
+    assert _normalize_max_points(2000) == 2000
+    assert _normalize_max_points(3000) == 3000
+
+    cache = _HistoryCache(ttl_s=90, max_entries=32, max_concurrent_loads=2)
     calls = 0
+    in_flight = 0
+    peak_in_flight = 0
 
     async def run() -> None:
         async def slow_loader():
-            nonlocal calls
+            nonlocal calls, in_flight, peak_in_flight
             calls += 1
+            in_flight += 1
+            peak_in_flight = max(peak_in_flight, in_flight)
             await asyncio.sleep(0.02)
+            in_flight -= 1
             return {"ok": True, "pad": "x" * 2048}
 
+        # Single-flight coalescing for identical key + version
         res1, res2 = await asyncio.gather(
-            cache.get_or_compute(("24h", 1000, 1), slow_loader),
-            cache.get_or_compute(("24h", 1000, 1), slow_loader),
+            cache.get_or_compute(("24h", 1000), slow_loader, version=1),
+            cache.get_or_compute(("24h", 1000), slow_loader, version=1),
         )
         assert res1 == res2
         assert calls == 1
         assert len(res1[1]) > 0  # gzip bytes populated
 
+        # New DB version overwrites in-place instead of growing cache entries
+        await cache.get_or_compute(("24h", 1000), slow_loader, version=2)
+        assert calls == 2
+        assert len(cache._entries) == 1
+
+        # Global concurrency semaphore caps parallel DB queries across distinct keys to 2
+        await asyncio.gather(
+            *(
+                cache.get_or_compute((rk, tier), slow_loader, version=2)
+                for rk in ("6h", "7d", "30d", "90d")
+                for tier in (500, 1000)
+            )
+        )
+        assert peak_in_flight <= 2
+
     asyncio.run(run())
     gc.collect()
     assert len(cache._locks) == 0
+
+
+def test_api_rate_limiter_throttles_api_and_bounds_memory(tmp_path: Path) -> None:
+    from app.main import _ApiRateLimiter
+
+    # Unit check: bounded LRU prevents memory growth from rotating IPs
+    limiter = _ApiRateLimiter(rpm=60, burst=2, max_clients=64)
+    for i in range(200):
+        ok, _ = limiter.allow(f"198.51.100.{i}", now=100.0)
+        assert ok is True
+    assert len(limiter._buckets) == 64
+
+    # Integration check: /api/* returns 429 after burst while /health and / remain unaffected
+    db = TimeSeriesStorage(str(tmp_path / "rl.db"))
+    cfg = Settings(
+        db_path=str(tmp_path / "rl.db"),
+        api_rate_limit_rpm=60,
+        api_rate_limit_burst=3,
+    )
+    app = create_app(settings=cfg, storage=db, start_collector=False)
+    with TestClient(app) as client:
+        for _ in range(3):
+            assert client.get("/api/v1/status").status_code == 200
+        blocked = client.get("/api/v1/status")
+        assert blocked.status_code == 429
+        assert int(blocked.headers.get("retry-after", "0")) >= 1
+        assert blocked.headers.get("cache-control") == "no-store"
+        # Non-API endpoints must not be rate-limited
+        assert client.get("/").status_code == 200
+        assert client.get("/health").status_code in (200, 503)
+    db.close()
+
+
+def test_collector_prewarms_default_history_cache_after_db_write(tmp_path: Path, monkeypatch) -> None:
+    import asyncio
+    from app.storage import RANGE_PRESETS
+
+    db = TimeSeriesStorage(str(tmp_path / "warm.db"))
+    ts = 1_750_000_000
+
+    class _FakeRpc:
+        async def fetch_bundle(self, block_count: int = 100):
+            info = NetworkInfo(
+                height=3_500_000,
+                top_block_hash="d" * 64,
+                difficulty=350_000_000_000,
+                target_block_time_s=120,
+                tx_pool_size=2,
+                block_weight_limit=600_000,
+                block_weight_median=300_000,
+                synchronized=True,
+                nettype="mainnet",
+                version="0.18.5.5",
+            )
+            fee_est = FeeEstimate(20, (20, 100, 500, 20_000), 10_000)
+            headers = [
+                BlockHeader(3_499_970 + i, f"{i:064x}", ts - (30 - i) * 120, 150_000, 150_000, 20, TAIL_EMISSION_ATOMIC, 150_000)
+                for i in range(30)
+            ]
+            pool = [PoolTransaction(tx_hash=f"tx{i}", weight=1500, fee=150_000, receive_time=ts - 10) for i in range(2)]
+            return info, fee_est, headers, pool, "backlog"
+
+        async def aclose(self) -> None:
+            return None
+
+    cfg = Settings(db_path=str(tmp_path / "warm.db"), history_cache_ttl_s=90)
+    app = create_app(settings=cfg, storage=db, rpc=_FakeRpc(), start_collector=False)  # type: ignore[arg-type]
+
+    async def _run_poll_and_wait() -> None:
+        await app.state.collector.poll_once()
+        if app.state.collector._warm_task is not None:
+            await app.state.collector._warm_task
+
+    asyncio.run(_run_poll_and_wait())
+
+    # Every default range should now be served straight from RAM cache with 0 DB queries
+    db_calls = 0
+    orig_query = db.query_history
+
+    def counted_query(*args, **kwargs):
+        nonlocal db_calls
+        db_calls += 1
+        return orig_query(*args, **kwargs)
+
+    monkeypatch.setattr(db, "query_history", counted_query)
+    with TestClient(app) as client:
+        for rk in RANGE_PRESETS:
+            resp = client.get(f"/api/v1/history?range={rk}")
+            assert resp.status_code == 200
+    assert db_calls == 0
+    db.close()

@@ -32,7 +32,9 @@ services:
       - CORS_ORIGINS=${CORS_ORIGINS:-https://xmr-tw.org,https://eta.xmr-tw.org}
       - "DASHBOARD_FRAME_ANCESTORS=${DASHBOARD_FRAME_ANCESTORS:-'self' https://xmr-tw.org}"
       - "EMBED_FRAME_ANCESTORS=${EMBED_FRAME_ANCESTORS:-https: http:}"
-      - HISTORY_CACHE_TTL_S=30
+      - HISTORY_CACHE_TTL_S=${HISTORY_CACHE_TTL_S:-90}
+      - API_RATE_LIMIT_RPM=${API_RATE_LIMIT_RPM:-120}
+      - API_RATE_LIMIT_BURST=${API_RATE_LIMIT_BURST:-40}
       - DEFAULT_LANG=zh-TW
       - DEFAULT_THEME=dark
       - DEFAULT_CURRENCY=TWD

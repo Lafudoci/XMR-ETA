@@ -8,6 +8,8 @@ IMAGE_NAME="xmr-eta"
 DOCKER_REGISTRY="${DOCKER_REGISTRY:-}"
 IMAGE_BACKUP_DIR="${IMAGE_BACKUP_DIR:-}"
 WATCHTOWER_API_PORT="${WATCHTOWER_API_PORT:-}"
+WATCHTOWER_SCHEME="${WATCHTOWER_SCHEME:-http}"
+WATCHTOWER_URL="${WATCHTOWER_URL:-}"
 WATCHTOWER_TOKEN="${WATCHTOWER_TOKEN:-}"
 
 APP_VERSION=$(python3 -c "import re; print(re.search(r'__version__\s*=\s*\"([^\"]+)\"', open('app/__init__.py').read()).group(1))")
@@ -59,9 +61,10 @@ else
     fi
 fi
 
-if [ "${PUSH_SUCCESS}" = "true" ] && [ -n "${WATCHTOWER_TOKEN}" ] && [ -n "${WATCHTOWER_API_PORT}" ]; then
-    if curl -s -f -X GET "http://${REG_HOST}:${WATCHTOWER_API_PORT}/v1/update" \
-         -H "Authorization: Bearer ${WATCHTOWER_TOKEN}" > /dev/null 2>&1; then
+if [ "${PUSH_SUCCESS}" = "true" ] && [ -n "${WATCHTOWER_TOKEN}" ] && { [ -n "${WATCHTOWER_URL}" ] || [ -n "${WATCHTOWER_API_PORT}" ]; }; then
+    WT_ENDPOINT="${WATCHTOWER_URL:-${WATCHTOWER_SCHEME}://${REG_HOST}:${WATCHTOWER_API_PORT}/v1/update}"
+    if printf 'header = "Authorization: Bearer %s"\n' "${WATCHTOWER_TOKEN}" | \
+         curl -s -f -X GET -K - "${WT_ENDPOINT}" > /dev/null 2>&1; then
         echo "      -> Watchtower update triggered successfully."
     else
         echo "      -> Failed to trigger Watchtower update."

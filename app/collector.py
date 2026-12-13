@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -42,11 +43,13 @@ class Collector:
         rpc: MoneroRpcClient,
         storage: TimeSeriesStorage,
         price_feed: PriceFeedClient | None = None,
+        on_db_write: Callable[[int | None], Awaitable[None]] | None = None,
     ) -> None:
         self.settings = settings
         self.rpc = rpc
         self.storage = storage
         self.price_feed = price_feed
+        self._on_db_write = on_db_write
 
         self.latest_snapshot: EtaSnapshot | None = None
         self.last_success_ts: int | None = None
@@ -57,6 +60,8 @@ class Collector:
 
         self._task: asyncio.Task[None] | None = None
         self._price_task: asyncio.Task[None] | None = None
+        self._warm_task: asyncio.Task[None] | None = None
+        self._pending_warm: tuple[bool, int | None] = (False, None)
         self._stop_event = asyncio.Event()
         # Delay initial prune until ~5 minutes after startup so cold start stays fast
         self._last_prune_ts: int = self.started_ts - 3300
@@ -68,7 +73,7 @@ class Collector:
 
     async def stop(self) -> None:
         self._stop_event.set()
-        for attr in ("_task", "_price_task"):
+        for attr in ("_task", "_price_task", "_warm_task"):
             task = getattr(self, attr)
             if task is not None:
                 task.cancel()
@@ -77,6 +82,27 @@ class Collector:
                 except asyncio.CancelledError:
                     pass
                 setattr(self, attr, None)
+
+    def _schedule_cache_warm(self, write_ts: int | None) -> None:
+        if self._on_db_write is None:
+            return
+        self._pending_warm = (True, write_ts)
+        if self._warm_task is not None and not self._warm_task.done():
+            return
+
+        async def _run_warm() -> None:
+            try:
+                assert self._on_db_write is not None
+                while self._pending_warm[0]:
+                    _, target_ts = self._pending_warm
+                    self._pending_warm = (False, None)
+                    await self._on_db_write(target_ts)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.debug("History cache pre-warm skipped: %s", exc)
+
+        self._warm_task = asyncio.create_task(_run_warm(), name="xmr-eta-history-warm")
 
     def _schedule_price_refresh(self) -> None:
         if self.price_feed is None or not self.price_feed.enabled:
@@ -115,6 +141,7 @@ class Collector:
         if snap.synchronized:
             await asyncio.to_thread(self.storage.insert_snapshot, snap)
             self.last_db_write_ts = snap.ts
+            self._schedule_cache_warm(snap.ts)
         else:
             logger.warning(
                 "Local monerod is still syncing (height=%d); updating live state without writing to history DB",
@@ -167,6 +194,8 @@ class Collector:
             _redact_url_credentials(self.settings.monerod_rpc_url),
             self.settings.poll_interval_s,
         )
+        # Pre-warm history cache from existing DB data before the first live RPC poll completes
+        self._schedule_cache_warm(self.last_db_write_ts)
         while not self._stop_event.is_set():
             try:
                 await self.poll_once()

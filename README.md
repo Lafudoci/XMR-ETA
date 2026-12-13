@@ -50,7 +50,7 @@ docker compose up -d
 ```
 
 - 容器啟動時會自動檢查 `/data` 掛載目錄權限並降權為非 root 使用者執行。
-- 應用程式預設僅監聽本機回環介面（`127.0.0.1`），建議於前端搭配反向代理或 Tunnel 對外提供 HTTPS 服務，並正確設定 `PUBLIC_BASE_URL` 與 `DASHBOARD_FRAME_ANCESTORS`。
+- 應用程式預設僅監聽本機回環介面（`127.0.0.1`），建議於前端搭配反向代理或 Cloudflare Tunnel 對外提供 HTTPS 服務，並正確設定 `PUBLIC_BASE_URL`、`DASHBOARD_FRAME_ANCESTORS` 與 `FORWARDED_ALLOW_IPS`（讓應用層 `/api/*` 限流 `API_RATE_LIMIT_RPM` 取得真實來源 IP）。同時建議在 Cloudflare / 反向代理層額外啟用 **HSTS** 與邊緣端每 IP 請求上限。
 
 ---
 

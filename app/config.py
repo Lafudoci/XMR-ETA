@@ -68,7 +68,9 @@ class Settings:
     embed_frame_ancestors: str = field(
         default_factory=lambda: os.getenv("EMBED_FRAME_ANCESTORS", "https: http:").strip() or "https: http:"
     )
-    history_cache_ttl_s: int = field(default_factory=lambda: max(0, _env_int("HISTORY_CACHE_TTL_S", 30)))
+    history_cache_ttl_s: int = field(default_factory=lambda: max(0, _env_int("HISTORY_CACHE_TTL_S", 90)))
+    api_rate_limit_rpm: int = field(default_factory=lambda: max(0, _env_int("API_RATE_LIMIT_RPM", 120)))
+    api_rate_limit_burst: int = field(default_factory=lambda: max(1, _env_int("API_RATE_LIMIT_BURST", 40)))
     public_base_url: str = field(default_factory=lambda: os.getenv("PUBLIC_BASE_URL", "").rstrip("/"))
     default_lang: str = field(default_factory=lambda: os.getenv("DEFAULT_LANG", "zh-TW"))
     default_theme: str = field(default_factory=lambda: os.getenv("DEFAULT_THEME", "dark"))

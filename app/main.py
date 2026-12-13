@@ -8,6 +8,7 @@ import hashlib
 import html
 import json
 import logging
+import math
 import os
 import re
 import time
@@ -44,7 +45,11 @@ VALID_EMBED_CHARTS = {
     "summary",
 }
 
+HISTORY_MAX_POINTS_TIERS: tuple[int, ...] = (500, 1000, 2000, 3000)
+HISTORY_DEFAULT_MAX_POINTS = 1000
+HISTORY_MAX_CONCURRENT_QUERIES = 2
 HISTORY_CACHE_MAX_ENTRIES = 64
+API_RATE_LIMIT_MAX_CLIENTS = 4096
 _STATIC_ASSET_RE = re.compile(r'(/static/(?:css|js)/[^"\'?]+)(?:\?v=[^"\']*)?')
 _VENDOR_ASSET_RE = re.compile(r'(/static/vendor/[^"\'?]+)(?:\?v=[^"\']*)?')
 
@@ -148,23 +153,103 @@ def _sanitize_csp_directive_value(raw: str, fallback: str) -> str:
     return cleaned or fallback
 
 
-class _HistoryCache:
-    """Bounded LRU + TTL + single-flight cache storing pre-encoded JSON and GZip bytes."""
+def _normalize_max_points(max_points: int) -> int:
+    """Snap requested max_points to a small fixed set of tiers to prevent cache-key explosion."""
+    selected = HISTORY_MAX_POINTS_TIERS[0]
+    for tier in HISTORY_MAX_POINTS_TIERS:
+        if max_points >= tier:
+            selected = tier
+        else:
+            break
+    return selected
 
-    def __init__(self, ttl_s: int = 30, max_entries: int = HISTORY_CACHE_MAX_ENTRIES) -> None:
+
+class _ApiRateLimiter:
+    """Bounded-memory per-IP token-bucket rate limiter for /api/ routes."""
+
+    def __init__(
+        self,
+        rpm: int = 120,
+        burst: int = 40,
+        max_clients: int = API_RATE_LIMIT_MAX_CLIENTS,
+    ) -> None:
+        self.rpm = max(0, int(rpm))
+        self.burst = max(1, int(burst))
+        self.rate_per_s = self.rpm / 60.0
+        self.max_clients = max(64, int(max_clients))
+        # client_key -> (tokens, last_monotonic_ts)
+        self._buckets: OrderedDict[str, tuple[float, float]] = OrderedDict()
+
+    def allow(self, client_key: str, now: float | None = None) -> tuple[bool, int]:
+        if self.rpm <= 0:
+            return True, 0
+        t = time.monotonic() if now is None else now
+        bucket = self._buckets.get(client_key)
+        if bucket is None:
+            tokens = float(self.burst)
+        else:
+            prev_tokens, prev_t = bucket
+            elapsed = max(0.0, t - prev_t)
+            tokens = min(float(self.burst), prev_tokens + elapsed * self.rate_per_s)
+
+        if tokens >= 1.0:
+            self._buckets[client_key] = (tokens - 1.0, t)
+            self._buckets.move_to_end(client_key)
+            while len(self._buckets) > self.max_clients:
+                self._buckets.popitem(last=False)
+            return True, 0
+
+        retry_after = max(1, int(math.ceil((1.0 - tokens) / self.rate_per_s)))
+        self._buckets[client_key] = (tokens, t)
+        self._buckets.move_to_end(client_key)
+        return False, retry_after
+
+
+class _HistoryCache:
+    """Bounded LRU + TTL + versioned single-flight cache with global concurrency limit."""
+
+    def __init__(
+        self,
+        ttl_s: int = 90,
+        max_entries: int = HISTORY_CACHE_MAX_ENTRIES,
+        max_concurrent_loads: int = HISTORY_MAX_CONCURRENT_QUERIES,
+    ) -> None:
         self.ttl_s = max(0, int(ttl_s))
         self.max_entries = max(8, int(max_entries))
-        # key -> (monotonic_ts, raw_json_bytes, gzip_json_bytes)
-        self._entries: OrderedDict[tuple[str, int, int | None], tuple[float, bytes, bytes]] = OrderedDict()
+        self._max_concurrent_loads = max(1, int(max_concurrent_loads))
+        # key (range_key, max_points) -> (monotonic_ts, data_version, raw_json_bytes, gzip_json_bytes)
+        self._entries: OrderedDict[tuple[str, int], tuple[float, int | None, bytes, bytes]] = OrderedDict()
         # WeakValueDictionary automatically reclaims idle locks once all waiting coroutines finish
-        self._locks: weakref.WeakValueDictionary[tuple[str, int, int | None], asyncio.Lock] = (
+        self._locks: weakref.WeakValueDictionary[tuple[str, int], asyncio.Lock] = (
             weakref.WeakValueDictionary()
+        )
+        self._semaphore: asyncio.Semaphore | None = None
+        self._semaphore_loop: asyncio.AbstractEventLoop | None = None
+
+    def _get_semaphore(self) -> asyncio.Semaphore:
+        loop = asyncio.get_running_loop()
+        if self._semaphore is None or self._semaphore_loop is not loop:
+            self._semaphore = asyncio.Semaphore(self._max_concurrent_loads)
+            self._semaphore_loop = loop
+        return self._semaphore
+
+    def _is_fresh(
+        self,
+        cached: tuple[float, int | None, bytes, bytes] | None,
+        version: int | None,
+        now: float,
+    ) -> bool:
+        return (
+            cached is not None
+            and cached[1] == version
+            and (now - cached[0]) < self.ttl_s
         )
 
     async def get_or_compute(
         self,
-        key: tuple[str, int, int | None],
+        key: tuple[str, int],
         loader: Any,
+        version: int | None = None,
     ) -> tuple[bytes, bytes]:
         def _encode(payload: dict[str, Any]) -> tuple[bytes, bytes]:
             raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
@@ -172,14 +257,16 @@ class _HistoryCache:
             return raw, gz
 
         if self.ttl_s <= 0:
-            payload = await loader()
-            return await asyncio.to_thread(_encode, payload)
+            async with self._get_semaphore():
+                payload = await loader()
+                return await asyncio.to_thread(_encode, payload)
 
         now = time.monotonic()
         cached = self._entries.get(key)
-        if cached is not None and (now - cached[0]) < self.ttl_s:
+        if self._is_fresh(cached, version, now):
             self._entries.move_to_end(key)
-            return cached[1], cached[2]
+            assert cached is not None
+            return cached[2], cached[3]
 
         lock = self._locks.get(key)
         if lock is None:
@@ -189,13 +276,16 @@ class _HistoryCache:
         async with lock:
             now = time.monotonic()
             cached = self._entries.get(key)
-            if cached is not None and (now - cached[0]) < self.ttl_s:
+            if self._is_fresh(cached, version, now):
                 self._entries.move_to_end(key)
-                return cached[1], cached[2]
+                assert cached is not None
+                return cached[2], cached[3]
 
-            payload = await loader()
-            raw, gz = await asyncio.to_thread(_encode, payload)
-            self._entries[key] = (time.monotonic(), raw, gz)
+            async with self._get_semaphore():
+                payload = await loader()
+                raw, gz = await asyncio.to_thread(_encode, payload)
+
+            self._entries[key] = (time.monotonic(), version, raw, gz)
             self._entries.move_to_end(key)
             while len(self._entries) > self.max_entries:
                 self._entries.popitem(last=False)
@@ -296,7 +386,39 @@ def create_app(
         enabled=cfg.price_feed_enabled,
         refresh_interval_s=cfg.price_refresh_s,
     )
-    collector = Collector(cfg, rpc_client, db, price_feed=price_feed)
+    history_cache = _HistoryCache(
+        ttl_s=cfg.history_cache_ttl_s,
+        max_entries=HISTORY_CACHE_MAX_ENTRIES,
+        max_concurrent_loads=HISTORY_MAX_CONCURRENT_QUERIES,
+    )
+    api_rate_limiter = _ApiRateLimiter(
+        rpm=cfg.api_rate_limit_rpm,
+        burst=cfg.api_rate_limit_burst,
+    )
+
+    async def _warm_default_history(version: int | None) -> None:
+        if history_cache.ttl_s <= 0:
+            return
+        for rk in RANGE_PRESETS:
+            if collector.last_db_write_ts != version:
+                return
+            await history_cache.get_or_compute(
+                (rk, HISTORY_DEFAULT_MAX_POINTS),
+                lambda r=rk: asyncio.to_thread(
+                    db.query_history,
+                    range_key=r,
+                    max_points=HISTORY_DEFAULT_MAX_POINTS,
+                ),
+                version=version,
+            )
+
+    collector = Collector(
+        cfg,
+        rpc_client,
+        db,
+        price_feed=price_feed,
+        on_db_write=_warm_default_history,
+    )
 
     def _ref_mainnet_height() -> int | None:
         snap = collector.latest_snapshot
@@ -338,7 +460,6 @@ def create_app(
         openapi_url="/openapi.json" if cfg.enable_api_docs else None,
     )
 
-    history_cache = _HistoryCache(ttl_s=cfg.history_cache_ttl_s)
     dashboard_frame_ancestors = _sanitize_csp_directive_value(
         cfg.dashboard_frame_ancestors, "'self' https://xmr-tw.org"
     )
@@ -363,13 +484,28 @@ def create_app(
     app.state.collector = collector
     app.state.node_monitor = monitor
     app.state.history_cache = history_cache
+    app.state.api_rate_limiter = api_rate_limiter
 
     app.add_middleware(GZipMiddleware, minimum_size=1024)
 
     @app.middleware("http")
     async def security_headers_middleware(request: Request, call_next: Any) -> Response:
-        response = await call_next(request)
         path = request.url.path
+        if path.startswith("/api/") and request.method != "OPTIONS" and api_rate_limiter.rpm > 0:
+            client_ip = request.client.host if request.client and request.client.host else "unknown"
+            allowed, retry_after = api_rate_limiter.allow(client_ip)
+            if not allowed:
+                return JSONResponse(
+                    status_code=429,
+                    content={"detail": "Too many requests. Please slow down."},
+                    headers={
+                        "Retry-After": str(retry_after),
+                        "Cache-Control": "no-store",
+                        "X-Content-Type-Options": "nosniff",
+                    },
+                )
+
+        response = await call_next(request)
 
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
@@ -553,12 +689,13 @@ def create_app(
                 detail=f"Invalid range. Allowed: {list(RANGE_PRESETS.keys())}",
             )
 
-        # Quantize max_points to multiples of 50 to collapse cache-busting query variations
-        effective_max_points = max(50, (max_points // 50) * 50)
-        cache_key = (range_key, effective_max_points, collector.last_db_write_ts)
+        # Snap max_points to fixed tiers (500/1000/2000/3000) so at most 28 (range, tier) keys exist
+        effective_max_points = _normalize_max_points(max_points)
+        cache_key = (range_key, effective_max_points)
         raw_bytes, gz_bytes = await history_cache.get_or_compute(
             cache_key,
             lambda: asyncio.to_thread(db.query_history, range_key=range_key, max_points=effective_max_points),
+            version=collector.last_db_write_ts,
         )
         headers = {
             "Cache-Control": "public, max-age=30",
