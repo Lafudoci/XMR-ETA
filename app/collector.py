@@ -54,6 +54,7 @@ class Collector:
         self.latest_snapshot: EtaSnapshot | None = None
         self.last_success_ts: int | None = None
         self.last_db_write_ts: int | None = None
+        self.history_cache_version: int | None = None
         self.last_error: str | None = None
         self.consecutive_errors: int = 0
         self.started_ts: int = int(time.time())
@@ -91,16 +92,22 @@ class Collector:
             return
 
         async def _run_warm() -> None:
-            try:
-                assert self._on_db_write is not None
-                while self._pending_warm[0]:
-                    _, target_ts = self._pending_warm
-                    self._pending_warm = (False, None)
+            assert self._on_db_write is not None
+            while self._pending_warm[0]:
+                _, target_ts = self._pending_warm
+                self._pending_warm = (False, None)
+                try:
                     await self._on_db_write(target_ts)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                logger.debug("History cache pre-warm skipped: %s", exc)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.debug("History cache pre-warm skipped: %s", exc)
+                finally:
+                    # Advance served cache version after pre-warming (or on failure so stale entries expire)
+                    if target_ts is not None and (
+                        self.history_cache_version is None or target_ts > self.history_cache_version
+                    ):
+                        self.history_cache_version = target_ts
 
         self._warm_task = asyncio.create_task(_run_warm(), name="xmr-eta-history-warm")
 
@@ -141,7 +148,10 @@ class Collector:
         if snap.synchronized:
             await asyncio.to_thread(self.storage.insert_snapshot, snap)
             self.last_db_write_ts = snap.ts
-            self._schedule_cache_warm(snap.ts)
+            if self._on_db_write is None:
+                self.history_cache_version = snap.ts
+            else:
+                self._schedule_cache_warm(snap.ts)
         else:
             logger.warning(
                 "Local monerod is still syncing (height=%d); updating live state without writing to history DB",

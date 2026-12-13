@@ -214,6 +214,7 @@ def test_security_headers_cors_docs_head_and_history_cache(tmp_path: Path, monke
         r3 = client.get("/api/v1/history?range=all&max_points=1999")  # snaps to 1000 -> cache hit
         assert r1.status_code == 200 and r2.status_code == 200 and r3.status_code == 200
         assert calls == 1
+        assert client.get("/api/v1/history?range=all&max_points=100").status_code == 422
 
         # 7. Missing static assets must NOT receive long-lived immutable Cache-Control
         missing = client.get("/static/vendor/does-not-exist.js")
@@ -260,10 +261,11 @@ def test_history_cache_single_flight_concurrency_and_version_in_place() -> None:
     import gc
     from app.main import HISTORY_MAX_POINTS_TIERS, _HistoryCache, _normalize_max_points
 
-    # Verify max_points snaps strictly to the fixed tier set
-    snapped = {_normalize_max_points(v) for v in range(50, 3001, 25)}
+    # Verify max_points snaps strictly downward to the fixed tier set for all valid inputs (500..3000)
+    snapped = {_normalize_max_points(v) for v in range(500, 3001, 25)}
     assert snapped == set(HISTORY_MAX_POINTS_TIERS)
-    assert _normalize_max_points(50) == 500
+    assert all(_normalize_max_points(v) <= v for v in range(500, 3001, 25))
+    assert _normalize_max_points(500) == 500
     assert _normalize_max_points(999) == 500
     assert _normalize_max_points(1000) == 1000
     assert _normalize_max_points(1999) == 1000
@@ -299,6 +301,10 @@ def test_history_cache_single_flight_concurrency_and_version_in_place() -> None:
         assert calls == 2
         assert len(cache._entries) == 1
 
+        # Older served version still hits newer pre-warmed entry (zero-jitter transition)
+        await cache.get_or_compute(("24h", 1000), slow_loader, version=1)
+        assert calls == 2
+
         # Global concurrency semaphore caps parallel DB queries across distinct keys to 2
         await asyncio.gather(
             *(
@@ -315,7 +321,23 @@ def test_history_cache_single_flight_concurrency_and_version_in_place() -> None:
 
 
 def test_api_rate_limiter_throttles_api_and_bounds_memory(tmp_path: Path) -> None:
-    from app.main import _ApiRateLimiter
+    from app.main import _ApiRateLimiter, _normalize_client_key
+
+    # IPv6 /64 normalization & IPv4-mapped IPv6 unwrapping
+    assert _normalize_client_key("2001:db8:abcd:1::1") == "2001:db8:abcd:1::/64"
+    assert _normalize_client_key("2001:db8:abcd:1::beef") == "2001:db8:abcd:1::/64"
+    assert _normalize_client_key("::ffff:203.0.113.10") == "203.0.113.10"
+    assert _normalize_client_key("::ffff:203.0.113.11") == "203.0.113.11"
+
+    # Unit check: IPv6 addresses within same /64 share one bucket and refill over time
+    v6_limiter = _ApiRateLimiter(rpm=60, burst=2, max_clients=64)
+    assert v6_limiter.allow("2001:db8:abcd:1::1", now=100.0) == (True, 0)
+    assert v6_limiter.allow("2001:db8:abcd:1::2", now=100.0) == (True, 0)
+    allowed_3rd, retry_s = v6_limiter.allow("2001:db8:abcd:1::3", now=100.0)
+    assert allowed_3rd is False and retry_s >= 1
+    assert len(v6_limiter._buckets) == 1
+    # Token refills after 1 second at 60 rpm (1 token/sec)
+    assert v6_limiter.allow("2001:db8:abcd:1::4", now=101.0) == (True, 0)
 
     # Unit check: bounded LRU prevents memory growth from rotating IPs
     limiter = _ApiRateLimiter(rpm=60, burst=2, max_clients=64)
@@ -324,7 +346,7 @@ def test_api_rate_limiter_throttles_api_and_bounds_memory(tmp_path: Path) -> Non
         assert ok is True
     assert len(limiter._buckets) == 64
 
-    # Integration check: /api/* returns 429 after burst while /health and / remain unaffected
+    # Integration check: /api/* returns 429 after burst while OPTIONS, /health, and / remain unaffected
     db = TimeSeriesStorage(str(tmp_path / "rl.db"))
     cfg = Settings(
         db_path=str(tmp_path / "rl.db"),
@@ -339,9 +361,21 @@ def test_api_rate_limiter_throttles_api_and_bounds_memory(tmp_path: Path) -> Non
         assert blocked.status_code == 429
         assert int(blocked.headers.get("retry-after", "0")) >= 1
         assert blocked.headers.get("cache-control") == "no-store"
-        # Non-API endpoints must not be rate-limited
+        # CORS preflight OPTIONS and non-API endpoints must not be rate-limited
+        opt = client.options(
+            "/api/v1/status",
+            headers={"Origin": "https://xmr-tw.org", "Access-Control-Request-Method": "GET"},
+        )
+        assert opt.status_code == 200
         assert client.get("/").status_code == 200
         assert client.get("/health").status_code in (200, 503)
+
+    # Integration check: API_RATE_LIMIT_RPM=0 disables rate limiting
+    cfg_off = Settings(db_path=str(tmp_path / "rl.db"), api_rate_limit_rpm=0, api_rate_limit_burst=1)
+    app_off = create_app(settings=cfg_off, storage=db, start_collector=False)
+    with TestClient(app_off) as client:
+        for _ in range(5):
+            assert client.get("/api/v1/status").status_code == 200
     db.close()
 
 
@@ -402,4 +436,33 @@ def test_collector_prewarms_default_history_cache_after_db_write(tmp_path: Path,
             resp = client.get(f"/api/v1/history?range={rk}")
             assert resp.status_code == 200
     assert db_calls == 0
+    assert app.state.collector.history_cache_version == app.state.collector.last_db_write_ts
+    db.close()
+
+
+def test_collector_warm_loop_continues_after_transient_error(tmp_path: Path) -> None:
+    import asyncio
+    from app.collector import Collector
+
+    seen: list[int | None] = []
+    db = TimeSeriesStorage(str(tmp_path / "warm_err.db"))
+    cfg = Settings(db_path=str(tmp_path / "warm_err.db"))
+
+    async def flaky_warm(write_ts: int | None) -> None:
+        seen.append(write_ts)
+        if write_ts == 100:
+            # Enqueue a newer timestamp while the first warm fails transiently
+            collector._schedule_cache_warm(200)
+            raise RuntimeError("transient read error")
+
+    collector = Collector(cfg, None, db, on_db_write=flaky_warm)  # type: ignore[arg-type]
+
+    async def _run() -> None:
+        collector._schedule_cache_warm(100)
+        assert collector._warm_task is not None
+        await collector._warm_task
+
+    asyncio.run(_run())
+    assert seen == [100, 200]
+    assert collector.history_cache_version == 200
     db.close()

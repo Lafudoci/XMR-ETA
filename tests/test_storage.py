@@ -64,11 +64,29 @@ def test_insert_rollups_and_queries(tmp_path: Path) -> None:
         assert hist_7d["resolution"] == "15m"
         assert hist_7d["count"] >= 2
 
-        # SQL-level downsampling enforces <= max_points and preserves ascending ts & max height
+        # SQL-level downsampling enforces <= max_points, preserves ascending ts & max height,
+        # and uses numbered parameters so SQLite avoids a redundant TEMP B-TREE FOR ORDER BY
         hist_ds = store.query_history("24h", now_ts=base_ts + 2000, max_points=4)
         assert 1 <= hist_ds["count"] <= 4
         assert hist_ds["series"]["ts"] == sorted(hist_ds["series"]["ts"])
         assert max(hist_ds["series"]["height"]) == 3_500_009
+
+        from app.storage import _HISTORY_AGG_SQL
+
+        with store._read_conn() as conn:
+            plan_rows = conn.execute(
+                f"""
+                EXPLAIN QUERY PLAN
+                SELECT MIN(ts), {_HISTORY_AGG_SQL}
+                FROM samples_raw
+                WHERE ts >= ?1 AND ts <= ?2
+                GROUP BY (ts - ?1) / ?3
+                ORDER BY (ts - ?1) / ?3 ASC
+                """,
+                (base_ts, base_ts + 2000, 500),
+            ).fetchall()
+            plan_text = " ".join(str(r[3]) for r in plan_rows)
+            assert "USE TEMP B-TREE FOR ORDER BY" not in plan_text
 
         # Prune everything older than 1 day using a future timestamp
         deleted = store.prune_old_data(

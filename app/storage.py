@@ -549,11 +549,11 @@ class TimeSeriesStorage:
                         f"""
                         SELECT MIN(ts), {_HISTORY_AGG_SQL}
                         FROM {table}
-                        WHERE ts >= ? AND ts <= ?
-                        GROUP BY (ts - ?) / ?
-                        ORDER BY (ts - ?) / ? ASC
+                        WHERE ts >= ?1 AND ts <= ?2
+                        GROUP BY (ts - ?1) / ?3
+                        ORDER BY (ts - ?1) / ?3 ASC
                         """,
-                        (start_ts, max_i, min_i, bucket_s, min_i, bucket_s),
+                        (min_i, max_i, bucket_s),
                     ).fetchall()
                 else:
                     rows = conn.execute(

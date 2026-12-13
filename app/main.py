@@ -6,6 +6,7 @@ import asyncio
 import gzip
 import hashlib
 import html
+import ipaddress
 import json
 import logging
 import math
@@ -164,6 +165,22 @@ def _normalize_max_points(max_points: int) -> int:
     return selected
 
 
+def _normalize_client_key(client_ip: str) -> str:
+    """Normalize client IP for rate limiting: unwrap IPv4-mapped IPv6 and bucket IPv6 by /64."""
+    raw = (client_ip or "").strip()
+    if not raw:
+        return "unknown"
+    try:
+        addr = ipaddress.ip_address(raw)
+    except ValueError:
+        return raw
+    if isinstance(addr, ipaddress.IPv6Address):
+        if addr.ipv4_mapped is not None:
+            return str(addr.ipv4_mapped)
+        return str(ipaddress.IPv6Network((addr, 64), strict=False))
+    return str(addr)
+
+
 class _ApiRateLimiter:
     """Bounded-memory per-IP token-bucket rate limiter for /api/ routes."""
 
@@ -177,14 +194,15 @@ class _ApiRateLimiter:
         self.burst = max(1, int(burst))
         self.rate_per_s = self.rpm / 60.0
         self.max_clients = max(64, int(max_clients))
-        # client_key -> (tokens, last_monotonic_ts)
+        # normalized_client_key -> (tokens, last_monotonic_ts)
         self._buckets: OrderedDict[str, tuple[float, float]] = OrderedDict()
 
     def allow(self, client_key: str, now: float | None = None) -> tuple[bool, int]:
         if self.rpm <= 0:
             return True, 0
+        norm_key = _normalize_client_key(client_key)
         t = time.monotonic() if now is None else now
-        bucket = self._buckets.get(client_key)
+        bucket = self._buckets.get(norm_key)
         if bucket is None:
             tokens = float(self.burst)
         else:
@@ -193,15 +211,15 @@ class _ApiRateLimiter:
             tokens = min(float(self.burst), prev_tokens + elapsed * self.rate_per_s)
 
         if tokens >= 1.0:
-            self._buckets[client_key] = (tokens - 1.0, t)
-            self._buckets.move_to_end(client_key)
+            self._buckets[norm_key] = (tokens - 1.0, t)
+            self._buckets.move_to_end(norm_key)
             while len(self._buckets) > self.max_clients:
                 self._buckets.popitem(last=False)
             return True, 0
 
         retry_after = max(1, int(math.ceil((1.0 - tokens) / self.rate_per_s)))
-        self._buckets[client_key] = (tokens, t)
-        self._buckets.move_to_end(client_key)
+        self._buckets[norm_key] = (tokens, t)
+        self._buckets.move_to_end(norm_key)
         return False, retry_after
 
 
@@ -239,11 +257,12 @@ class _HistoryCache:
         version: int | None,
         now: float,
     ) -> bool:
-        return (
-            cached is not None
-            and cached[1] == version
-            and (now - cached[0]) < self.ttl_s
-        )
+        if cached is None or (now - cached[0]) >= self.ttl_s:
+            return False
+        if version is None:
+            return True
+        cached_version = cached[1]
+        return cached_version is not None and cached_version >= version
 
     async def get_or_compute(
         self,
@@ -680,7 +699,12 @@ def create_app(
     async def api_history(
         request: Request,
         range: str = Query(default="24h", max_length=16, description=f"One of: {', '.join(RANGE_PRESETS)}"),
-        max_points: int = Query(default=1000, ge=50, le=3000),
+        max_points: int = Query(
+            default=1000,
+            ge=500,
+            le=3000,
+            description=f"Snapped downward to fixed tiers: {', '.join(map(str, HISTORY_MAX_POINTS_TIERS))}",
+        ),
     ) -> Response:
         range_key = range.lower()
         if range_key not in RANGE_PRESETS:
@@ -689,13 +713,13 @@ def create_app(
                 detail=f"Invalid range. Allowed: {list(RANGE_PRESETS.keys())}",
             )
 
-        # Snap max_points to fixed tiers (500/1000/2000/3000) so at most 28 (range, tier) keys exist
+        # Snap max_points downward to fixed tiers (500/1000/2000/3000) so at most 28 (range, tier) keys exist
         effective_max_points = _normalize_max_points(max_points)
         cache_key = (range_key, effective_max_points)
         raw_bytes, gz_bytes = await history_cache.get_or_compute(
             cache_key,
             lambda: asyncio.to_thread(db.query_history, range_key=range_key, max_points=effective_max_points),
-            version=collector.last_db_write_ts,
+            version=collector.history_cache_version,
         )
         headers = {
             "Cache-Control": "public, max-age=30",

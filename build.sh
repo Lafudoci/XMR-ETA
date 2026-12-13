@@ -62,13 +62,22 @@ else
 fi
 
 if [ "${PUSH_SUCCESS}" = "true" ] && [ -n "${WATCHTOWER_TOKEN}" ] && { [ -n "${WATCHTOWER_URL}" ] || [ -n "${WATCHTOWER_API_PORT}" ]; }; then
-    WT_ENDPOINT="${WATCHTOWER_URL:-${WATCHTOWER_SCHEME}://${REG_HOST}:${WATCHTOWER_API_PORT}/v1/update}"
-    if printf 'header = "Authorization: Bearer %s"\n' "${WATCHTOWER_TOKEN}" | \
-         curl -s -f -X GET -K - "${WT_ENDPOINT}" > /dev/null 2>&1; then
-        echo "      -> Watchtower update triggered successfully."
-    else
-        echo "      -> Failed to trigger Watchtower update."
-    fi
+    case "${WATCHTOWER_TOKEN}" in
+        *$'\n'*|*$'\r'*)
+            echo "      -> Invalid WATCHTOWER_TOKEN (contains newline). Skipping Watchtower trigger."
+            ;;
+        *)
+            WT_ENDPOINT="${WATCHTOWER_URL:-${WATCHTOWER_SCHEME}://${REG_HOST}:${WATCHTOWER_API_PORT}/v1/update}"
+            WT_TOKEN_ESC="${WATCHTOWER_TOKEN//\\/\\\\}"
+            WT_TOKEN_ESC="${WT_TOKEN_ESC//\"/\\\"}"
+            if printf 'header = "Authorization: Bearer %s"\n' "${WT_TOKEN_ESC}" | \
+                 curl -s -f --connect-timeout 10 --max-time 120 -X GET -K - "${WT_ENDPOINT}" > /dev/null 2>&1; then
+                echo "      -> Watchtower update triggered successfully."
+            else
+                echo "      -> Failed to trigger Watchtower update."
+            fi
+            ;;
+    esac
 fi
 
 echo "==========================================="
