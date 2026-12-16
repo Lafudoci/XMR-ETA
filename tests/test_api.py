@@ -129,8 +129,8 @@ def test_api_endpoints_and_badge(tmp_path: Path) -> None:
         nodes = client.get("/api/v1/nodes")
         assert nodes.status_code == 200
         nodes_body = nodes.json()
-        assert nodes_body["summary"]["total"] == 5
-        assert [n["id"] for n in nodes_body["nodes"]] == ["node1", "node2", "opennode", "testnet", "stagenet"]
+        assert nodes_body["summary"]["total"] == 4
+        assert [n["id"] for n in nodes_body["nodes"]] == ["node1", "node2", "testnet", "stagenet"]
         assert all("rpc_url" not in n for n in nodes_body["nodes"])
 
         badge = client.get("/api/v1/badge/eta.svg")

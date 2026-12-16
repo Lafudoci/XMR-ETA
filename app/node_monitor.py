@@ -1,4 +1,4 @@
-"""Background async health monitor for public Monero remote nodes (node1/node2/opennode/testnet/stagenet)."""
+"""Background async health monitor for public Monero remote nodes (node1/node2/testnet/stagenet)."""
 
 from __future__ import annotations
 
@@ -87,13 +87,6 @@ DEFAULT_NODE_TARGETS: tuple[NodeTarget, ...] = (
         network="mainnet",
         address="node2.xmr-tw.org:18081",
         rpc_url="http://node2.xmr-tw.org:18081",
-    ),
-    NodeTarget(
-        id="opennode",
-        name="OpenNode",
-        network="mainnet",
-        address="opennode.xmr-tw.org:18089",
-        rpc_url="http://opennode.xmr-tw.org:18089",
     ),
     NodeTarget(
         id="testnet",
