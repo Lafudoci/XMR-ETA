@@ -17,9 +17,9 @@ from app.node_monitor import (
 
 def test_parse_node_targets_default_and_custom() -> None:
     defaults = parse_node_targets("")
-    assert [t.id for t in defaults] == ["node1", "node2", "opennode", "testnet", "stagenet"]
+    assert [t.id for t in defaults] == ["node1", "node2", "testnet", "stagenet"]
     assert defaults[0].address == "node1.xmr-tw.org:18081"
-    assert defaults[2].address == "opennode.xmr-tw.org:18089"
+    assert defaults[2].address == "testnet.xmr-tw.org:28081"
     assert len(defaults) == len(DEFAULT_NODE_TARGETS)
 
     custom_json = json.dumps(
