@@ -8,20 +8,29 @@ services:
     # 併發上限於應用層以 UVICORN_LIMIT_CONCURRENCY 控管，避免相容性問題
     security_opt:
       - no-new-privileges:true
-    # 預設僅綁定本機回環介面 127.0.0.1，建議透過反向代理或 Tunnel 對外提供 HTTPS 服務
-    network_mode: host
+    # 使用獨立的 bridge 網路（而非 host 網路），Docker 才能單獨統計此容器的流量
+    # HOST / PORT 是主機端的監聽位址；預設僅綁定本機回環介面 127.0.0.1，建議透過反向代理或 Tunnel 對外提供 HTTPS 服務
+    ports:
+      - "${HOST:-127.0.0.1}:${PORT:-8000}:8000"
+    networks:
+      - xmr-eta
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       # 持久化 SQLite 資料庫（容器啟動時 entrypoint 會自動檢查 /data 權限再降權為非 root 執行）
       - ${XMR_ETA_DATA_DIR:-./data}:/data:rw
     environment:
       - TZ=${TZ:-Asia/Taipei}
-      - HOST=${HOST:-127.0.0.1}
-      - PORT=${PORT:-8000}
-      - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1}
+      # 容器內固定監聽 0.0.0.0:8000，對外範圍由上面的 ports 決定
+      - HOST=0.0.0.0
+      - PORT=8000
+      # 主機上的 Tunnel / 反向代理連進來時，來源會是下方網路的閘道位址；沒有信任它的話，所有訪客會共用同一份限流配額
+      - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-10.213.87.1}
       - UVICORN_LIMIT_CONCURRENCY=${UVICORN_LIMIT_CONCURRENCY:-100}
       - ENABLE_API_DOCS=${ENABLE_API_DOCS:-false}
       # 直連本機 monerod RPC（優先使用輕量 get_txpool_backlog；完整與 restricted RPC 皆相容）
-      - MONEROD_RPC_URL=${MONEROD_RPC_URL:-http://127.0.0.1:18081}
+      # 容器內的 127.0.0.1 是容器自己，主機上的 monerod 要用 host.docker.internal（RPC 不能只綁在主機的 127.0.0.1）
+      - MONEROD_RPC_URL=${MONEROD_RPC_URL:-http://host.docker.internal:18081}
       - POLL_INTERVAL_S=${POLL_INTERVAL_S:-60}
       - DB_PATH=/data/xmr_eta.db
       - RETENTION_RAW_DAYS=7
@@ -47,3 +56,11 @@ services:
       - NODE_TIMEOUT_S=5
       # 如需自訂監控節點清單，可設定 NODE_MONITORS_JSON（詳見 .env.example）
       - LOG_LEVEL=INFO
+
+networks:
+  xmr-eta:
+    # 固定網段，FORWARDED_ALLOW_IPS 才有固定的閘道位址可以信任；選在 Docker 自動分配的範圍之外以免相撞
+    ipam:
+      config:
+        - subnet: 10.213.87.0/29
+          gateway: 10.213.87.1
