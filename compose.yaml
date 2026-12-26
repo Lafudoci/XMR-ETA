@@ -25,7 +25,7 @@ services:
       - HOST=0.0.0.0
       - PORT=8000
       # 主機上的 Tunnel / 反向代理連進來時，來源會是下方網路的閘道位址；沒有信任它的話，所有訪客會共用同一份限流配額
-      - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-10.213.87.1}
+      - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-172.31.213.1}
       - UVICORN_LIMIT_CONCURRENCY=${UVICORN_LIMIT_CONCURRENCY:-100}
       - ENABLE_API_DOCS=${ENABLE_API_DOCS:-false}
       # 直連本機 monerod RPC（優先使用輕量 get_txpool_backlog；完整與 restricted RPC 皆相容）
@@ -59,8 +59,8 @@ services:
 
 networks:
   xmr-eta:
-    # 固定網段，FORWARDED_ALLOW_IPS 才有固定的閘道位址可以信任；選在 Docker 自動分配的範圍之外以免相撞
+    # 固定網段，FORWARDED_ALLOW_IPS 才有固定的閘道位址可以信任；選在 172.16.0.0/12 內，沿用防火牆對 Docker 網段的放行規則
     ipam:
       config:
-        - subnet: 10.213.87.0/29
-          gateway: 10.213.87.1
+        - subnet: 172.31.213.0/29
+          gateway: 172.31.213.1
