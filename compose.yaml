@@ -4,6 +4,9 @@ services:
     build: .
     image: ${XMR_ETA_IMAGE:-xmr-eta:latest}
     restart: unless-stopped
+    labels:
+      # 有用 Watchtower 白名單模式時，推送新映像後會自動換版；沒用 Watchtower 則沒有作用
+      com.centurylinklabs.watchtower.enable: "true"
     mem_limit: 512m
     # 併發上限於應用層以 UVICORN_LIMIT_CONCURRENCY 控管，避免相容性問題
     security_opt:
